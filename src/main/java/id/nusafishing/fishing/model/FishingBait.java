@@ -82,7 +82,8 @@ public class FishingBait {
         lore.add("  §7• Daya tarik: §a+" + (int)((attractionModifier - 1.0) * 100) + "%");
         lore.add("  §7• Boost kualitas: §a+" + (int)((qualityBoost - 1.0) * 100) + "%");
         lore.add("  §7• Boost berat: §a+" + (int)((weightBoost - 1.0) * 100) + "%"); 
-        lore.add("  §7• Tier boost: §a+" + (tierBoost * 2) + " §7tingkat");
+        int effectiveTierBoost = tierBoost > 0 ? 1 + (int) ((tierBoost - 1) * 0.5) : 0;
+        lore.add("  §7• Tier boost: §a+" + effectiveTierBoost + " §7tingkat");
         lore.add("");
         lore.add("§b§l✦ Ikan Target:");
         lore.add("  §7" + (validFish == null || validFish.isEmpty() ? "Semua ikan" : formatFishNames(validFish)));
@@ -197,6 +198,7 @@ public class FishingBait {
             int amount = item.getAmount();
             if (amount > 1) {
                 container.set(usesKey, PersistentDataType.INTEGER, usesPerItem);
+                updateUsesLore(meta, usesPerItem);
                 item.setItemMeta(meta);
                 item.setAmount(amount - 1);
                 if (slot == -1) {
@@ -213,17 +215,7 @@ public class FishingBait {
             }
         } else {
             container.set(usesKey, PersistentDataType.INTEGER, remainingUses);
-            List<String> lore = meta.getLore();
-            if (lore != null) {
-                for (int i = 0; i < lore.size(); i++) {
-                    String line = lore.get(i);
-                    if (line.contains("Sisa penggunaan:") || line.contains("Penggunaan:") || line.contains("Uses:")) {
-                        lore.set(i, "§7Sisa penggunaan: §e" + remainingUses + "/" + usesPerItem);
-                        break;
-                    }
-                }
-                meta.setLore(lore);
-            }
+            updateUsesLore(meta, remainingUses);
             item.setItemMeta(meta);
             if (slot == -1) {
                 player.getInventory().setItemInOffHand(item);
@@ -233,5 +225,19 @@ public class FishingBait {
         }
 
         return true;
+    }
+
+    private void updateUsesLore(ItemMeta meta, int uses) {
+        List<String> lore = meta.getLore();
+        if (lore != null) {
+            for (int i = 0; i < lore.size(); i++) {
+                String line = lore.get(i);
+                if (line.contains("Sisa penggunaan:") || line.contains("Penggunaan:") || line.contains("Uses:")) {
+                    lore.set(i, "§7Sisa penggunaan: §e" + uses + "/" + usesPerItem);
+                    break;
+                }
+            }
+            meta.setLore(lore);
+        }
     }
 }

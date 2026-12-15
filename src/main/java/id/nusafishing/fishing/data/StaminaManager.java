@@ -26,9 +26,11 @@ public class StaminaManager {
     
     public StaminaManager(NusaFishing plugin) {
         this.plugin = plugin;
-        this.playerStamina = new HashMap<>();
+        this.playerStamina = new java.util.concurrent.ConcurrentHashMap<>();
         loadConfig();
-        startGlobalRegeneration();
+        for (Player online : Bukkit.getOnlinePlayers()) {
+            initializePlayer(online);
+        }
     }
 
     public void loadConfig() {
@@ -47,7 +49,12 @@ public class StaminaManager {
     }
     
     public void removePlayer(Player player) {
-        // Keep stamina in playerStamina cache so reconnecting does not exploit free 100% stamina
+        if (player == null) return;
+        UUID playerId = player.getUniqueId();
+        // Evict immediately if already full stamina; depleted entries are evicted once regenerated
+        if (playerStamina.getOrDefault(playerId, maxStamina) >= maxStamina) {
+            playerStamina.remove(playerId);
+        }
     }
     
     public void shutdown() {
@@ -131,13 +138,22 @@ public class StaminaManager {
                     if (stamina < maxStamina) {
                         restoreStamina(player, regenAmount);
                         double clampedStamina = Math.min(maxStamina, stamina + regenAmount);
-                        
-                        // Show recovery message if stamina is still low
+
                         if (clampedStamina < 20) {
                             sendActionBar(player, "§e§lStamina: §e" + String.format("%.1f", clampedStamina) + "%");
                         }
                     }
                 }
+                // Gradually regenerate and evict offline players to prevent unbounded map growth
+                playerStamina.entrySet().removeIf(entry -> {
+                    if (Bukkit.getPlayer(entry.getKey()) != null) return false;
+                    double updated = entry.getValue() + regenAmount;
+                    if (updated >= maxStamina) {
+                        return true;
+                    }
+                    entry.setValue(updated);
+                    return false;
+                });
             }
         }.runTaskTimer(plugin, regenDelay, regenDelay);
     }

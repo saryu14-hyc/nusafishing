@@ -21,6 +21,7 @@ public class StrikeMinigame {
     private final Map<UUID, BukkitTask> activeTasks;
     private final Map<UUID, CustomFish> pendingFish;
     private final Map<UUID, ItemStack> pendingRods;
+    private final Map<UUID, String> pendingRodIds;
     private final Map<UUID, Integer> pendingDurabilityLoss;
     
     // Minigame state data
@@ -34,6 +35,7 @@ public class StrikeMinigame {
         this.activeTasks = new HashMap<>();
         this.pendingFish = new HashMap<>();
         this.pendingRods = new HashMap<>();
+        this.pendingRodIds = new HashMap<>();
         this.pendingDurabilityLoss = new HashMap<>();
         this.requiredClicks = new HashMap<>();
         this.currentClicks = new HashMap<>();
@@ -51,17 +53,26 @@ public class StrikeMinigame {
         // Store the fish and rod that will be used
         pendingFish.put(playerId, fish);
         pendingRods.put(playerId, fishingRod);
+        String expectedRodId = (fishingRod != null && fishingRod.getItemMeta() != null)
+                ? FishingListener.readRodId(fishingRod.getItemMeta())
+                : null;
+        if (expectedRodId != null) {
+            pendingRodIds.put(playerId, expectedRodId);
+        } else {
+            pendingRodIds.remove(playerId);
+        }
         pendingDurabilityLoss.put(playerId, durabilityLoss);
-        
-        // Calculate number of clicks based on fish weight
-        int baseClicks = 8; // Basis minimal klik
-        
-        // Skala berdasarkan berat
-        // Rumus: baseClicks + (weight ^ 0.5) / 2
+
+        // Calculate number of clicks based on fish weight, slightly reduced by player skill
+        int baseClicks = 8;
         double weightFactor = Math.sqrt(fish.getWeight()) / 2;
-        int clicks = baseClicks + (int)Math.ceil(weightFactor);
-        
-        // Batasi jumlah klik maksimal (tidak perlu terlalu banyak agar tidak membosankan)
+        int clicks = baseClicks + (int) Math.ceil(weightFactor);
+        if (plugin.getSkillManager() != null) {
+            double successChance = plugin.getSkillManager().getFishingSuccessChance(player);
+            // At max skill (0.95), up to ~20% fewer clicks required
+            double reduction = Math.max(0.0, (successChance - 0.50) * 0.45);
+            clicks = Math.max(5, (int) Math.round(clicks * (1.0 - reduction)));
+        }
         int maxClicks = 50;
         clicks = Math.min(clicks, maxClicks);
         
@@ -162,21 +173,46 @@ public class StrikeMinigame {
         // Get the pending data
         CustomFish fish = pendingFish.remove(playerId);
         ItemStack fishingRod = pendingRods.remove(playerId);
+        String expectedRodId = pendingRodIds.remove(playerId);
         Integer durabilityLoss = pendingDurabilityLoss.remove(playerId);
-        
+
         // Clear minigame state
         requiredClicks.remove(playerId);
         currentClicks.remove(playerId);
-        
+
         // Make sure to remove player's minigame metadata
         player.removeMetadata("NF_InMinigame", plugin);
-        
+
         // Remove any active fishing hooks from the player to force re-casting
         FishingListener.removePlayerFishingHook(player);
 
+        // Resolve live rod in player's hands to prevent stale ItemStack durability bypass
+        ItemStack liveRod = resolveLiveRod(player, expectedRodId);
+        if (success && expectedRodId != null && liveRod == null) {
+            player.sendMessage("§c§lIkan lolos! §fPancingan yang digunakan tidak lagi dipegang.");
+            player.playSound(player.getLocation(), Sound.ENTITY_ITEM_BREAK, 1.0f, 1.0f);
+            return;
+        }
+        ItemStack targetRod = liveRod != null ? liveRod : fishingRod;
+
         if (success && fish != null) {
+            FishingRod customRod = null;
+            if (targetRod != null) {
+                ItemMeta meta = targetRod.getItemMeta();
+                String rodId = meta != null ? FishingListener.readRodId(meta) : null;
+                if (rodId != null) {
+                    customRod = plugin.getFishingManager().getRodById(rodId);
+                }
+            }
+
+            boolean doubleCatch = plugin.getFishingManager().shouldTriggerDoubleCatch(customRod);
+            ItemStack caughtItem = fish.createItemStack();
+            if (doubleCatch) {
+                caughtItem.setAmount(2);
+            }
+
             // Award the fish to player
-            Map<Integer, ItemStack> leftover = player.getInventory().addItem(fish.createItemStack());
+            Map<Integer, ItemStack> leftover = player.getInventory().addItem(caughtItem);
             if (!leftover.isEmpty()) {
                 for (ItemStack drop : leftover.values()) {
                     player.getWorld().dropItemNaturally(player.getLocation(), drop);
@@ -184,10 +220,10 @@ public class StrikeMinigame {
                 player.sendMessage("§e§lPerhatian! §fInventory kamu penuh, ikan dijatuhkan ke tanah.");
             }
             player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.0f);
-            
+
             // Record the catch in statistics
             plugin.getStatisticsManager().recordFishCaught(player.getUniqueId(), fish);
-            
+
             // Check for event fish catch
             if (fish.getId().startsWith("event_")) {
                 plugin.getEventManager().handleEventFishCaught(player, fish);
@@ -197,32 +233,24 @@ public class StrikeMinigame {
             if (plugin.getTournamentManager().isTournamentActive()) {
                 plugin.getTournamentManager().recordCatch(player, fish);
             }
-            
+
             // Use titles instead of messages
             player.sendTitle(
-                "§a§lBerhasil!",
-                "§fKamu mendapatkan §b" + fish.getName() + " §f(" + String.format("%.2f", fish.getWeight()) + " kg)", 
+                doubleCatch ? "§6§l✦ DOUBLE CATCH! ✦" : "§a§lBerhasil!",
+                "§fKamu mendapatkan §b" + (doubleCatch ? "2x " : "") + fish.getName() + " §f(" + String.format("%.2f", fish.getWeight()) + " kg)",
                 10, 70, 20
             );
-            
+
             // Add fishing XP based on fish quality and weight
             int xpGain = (int)(5 + (fish.getWeight() * fish.getQuality() / 20));
             plugin.getSkillManager().addFishingExp(player, xpGain);
 
             // Add AuraSkills XP if enabled
             plugin.getAuraSkillsHook().addFishingXp(player, fish);
-            
-            // Reduce durability on successful catch
-            FishingRod customRod = null;
-            if (fishingRod != null) {
-                ItemMeta meta = fishingRod.getItemMeta();
-                String rodId = meta != null ? FishingListener.readRodId(meta) : null;
-                if (rodId != null) {
-                    customRod = plugin.getFishingManager().getRodById(rodId);
-                }
-                if (durabilityLoss != null) {
-                    FishingListener.reduceDurability(player, fishingRod, durabilityLoss);
-                }
+
+            // Reduce durability on successful catch using live rod reference
+            if (targetRod != null && durabilityLoss != null) {
+                FishingListener.reduceDurability(player, targetRod, durabilityLoss);
             }
 
             // Consume stamina based on fish weight
@@ -231,12 +259,27 @@ public class StrikeMinigame {
             // Fish got away
             player.playSound(player.getLocation(), Sound.ENTITY_ITEM_BREAK, 1.0f, 1.0f);
             player.sendTitle("§c§lGagal!", "§fIkan berhasil lolos!", 10, 70, 20);
-            
+
             // Reduce durability by 1 on failure (less than success)
-            if (fishingRod != null) {
-                FishingListener.reduceDurability(player, fishingRod, 1);
+            if (targetRod != null) {
+                FishingListener.reduceDurability(player, targetRod, 1);
             }
         }
+    }
+
+    private ItemStack resolveLiveRod(Player player, String expectedRodId) {
+        ItemStack main = player.getInventory().getItemInMainHand();
+        ItemStack off = player.getInventory().getItemInOffHand();
+        if (matchesExpectedRod(main, expectedRodId)) return main;
+        if (matchesExpectedRod(off, expectedRodId)) return off;
+        return null;
+    }
+
+    private boolean matchesExpectedRod(ItemStack item, String expectedRodId) {
+        if (item == null || item.getType() != org.bukkit.Material.FISHING_ROD) return false;
+        if (expectedRodId == null) return true;
+        ItemMeta meta = item.getItemMeta();
+        return meta != null && expectedRodId.equals(FishingListener.readRodId(meta));
     }
     
     /**
@@ -317,6 +360,7 @@ public class StrikeMinigame {
         UUID playerId = player.getUniqueId();
         pendingFish.remove(playerId);
         pendingRods.remove(playerId);
+        pendingRodIds.remove(playerId);
         pendingDurabilityLoss.remove(playerId);
         requiredClicks.remove(playerId);
         currentClicks.remove(playerId);

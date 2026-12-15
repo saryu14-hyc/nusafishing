@@ -248,22 +248,22 @@ public class EconomyManager {
     }
     
     public boolean hasMoney(OfflinePlayer player, double amount) {
-        if (!isEconomyEnabled()) return false;
+        if (!isEconomyEnabled() || player == null || !Double.isFinite(amount) || amount < 0.0) return false;
         return economy.has(player, amount);
     }
-    
+
     public boolean withdrawMoney(OfflinePlayer player, double amount) {
-        if (!isEconomyEnabled()) return false;
-        
+        if (!isEconomyEnabled() || player == null || !Double.isFinite(amount) || amount <= 0.0) return false;
+
         EconomyResponse response = economy.withdrawPlayer(player, amount);
-        return response.transactionSuccess();
+        return response != null && response.transactionSuccess();
     }
-    
+
     public boolean depositMoney(OfflinePlayer player, double amount) {
-        if (!isEconomyEnabled()) return false;
-        
+        if (!isEconomyEnabled() || player == null || !Double.isFinite(amount) || amount <= 0.0) return false;
+
         EconomyResponse response = economy.depositPlayer(player, amount);
-        return response.transactionSuccess();
+        return response != null && response.transactionSuccess();
     }
     
     public String formatMoney(double amount) {

@@ -1,0 +1,21 @@
+# NusaFishing - Special Fishing Locations
+special_locations:
+  ancient_lake:
+    center_x: 100
+    center_z: 200
+    radius: 50
+    name: "Danau Kuno"
+    description: "Danau legendaris dengan ikan langka"
+    fish_multiplier: 1.5
+    rare_fish_chance: 0.2
+    special_fish: [golden_koi, rainbow_salmon]
+
+  deep_sea:
+    center_x: -500
+    center_z: 300
+    radius: 100
+    name: "Laut Dalam"
+    description: "Perairan dalam dengan ikan-ikan eksotis"
+    fish_multiplier: 2.0
+    rare_fish_chance: 0.3
+    special_fish: [marlin, leviathan_spawn, abyssal_horror]

@@ -43,6 +43,29 @@ public class EventFishCollectorGUI extends GUI {
     // Price multiplier for event fish (higher than regular fish)
     private static final double EVENT_FISH_PRICE_MULTIPLIER = 1.5; // Reduced from 3.0
     
+    private static final long STREAK_TTL_MS = 24L * 60L * 60L * 1000L;
+    private static final int MAX_STREAK = 10;
+
+    public static double calculateMoneyBonus(double saleEarnings, int streak) {
+        if (!Double.isFinite(saleEarnings) || saleEarnings <= 0.0) {
+            return 0.0;
+        }
+        int cappedStreak = Math.max(1, Math.min(streak, MAX_STREAK));
+        int percentBonus = 5 + (cappedStreak * 2); // 7% .. 25% of current sale earnings
+        return saleEarnings * (percentBonus / 100.0);
+    }
+
+    public static void cleanupExpiredStreaks() {
+        long cutoff = System.currentTimeMillis() - STREAK_TTL_MS;
+        lastEventFishSale.entrySet().removeIf(entry -> {
+            if (entry.getValue() < cutoff) {
+                consecutiveSales.remove(entry.getKey());
+                return true;
+            }
+            return false;
+        });
+    }
+
     // Possible bonus rewards
     private enum BonusReward {
         EXP("§b+%d EXP Memancing Bonus", 0),
@@ -126,7 +149,7 @@ public class EventFishCollectorGUI extends GUI {
                 .lore("§7mendapatkan harga premium dan")
                 .lore("§7bonus istimewa!")
                 .lore("")
-                .lore("§d✦ §fHarga 3x lipat dari normal")
+                .lore("§d✦ §fHarga " + EVENT_FISH_PRICE_MULTIPLIER + "x lipat dari normal")
                 .lore("§d✦ §fKesempatan mendapat bonus")
                 .build(), () -> sellAllEventFish());
         
@@ -413,7 +436,7 @@ public class EventFishCollectorGUI extends GUI {
         
         // Check for bonus rewards based on streak
         if (random.nextDouble() < getRewardChance(player.getUniqueId())) {
-            giveRandomBonus();
+            giveRandomBonus(totalPrice);
         }
         
         // Refresh the GUI immediately
@@ -424,9 +447,6 @@ public class EventFishCollectorGUI extends GUI {
      * Sell all event fish in the player's inventory
      */
     private void sellAllEventFish() {
-        // Prevent spam clicking the sell-all button
-        clickHandlers.remove(49);
-
         // Get all event fish from inventory
         List<Integer> eventFishSlots = new ArrayList<>();
         Map<String, Integer> fishCounts = new HashMap<>();
@@ -477,6 +497,9 @@ public class EventFishCollectorGUI extends GUI {
             return;
         }
 
+        // Prevent re-entrant double-click during transaction
+        clickHandlers.remove(49);
+
         // Deposit money before removing items
         if (!economy.depositMoney(player, totalEarnings)) {
             player.sendMessage("§c§l[KOLEKTOR MISTIK] §fTransaksi ekonomi gagal! Ikan tidak dijual.");
@@ -509,7 +532,7 @@ public class EventFishCollectorGUI extends GUI {
         player.sendMessage(summary.toString());
         
         // Always give a bonus when selling all
-        giveRandomBonus();
+        giveRandomBonus(totalEarnings);
         
         // Refresh the GUI immediately
         setupGui();
@@ -540,7 +563,7 @@ public class EventFishCollectorGUI extends GUI {
             
             @Override
             public void run() {
-                if (ticks >= 20) {
+                if (!player.isOnline() || ticks >= 20) {
                     this.cancel();
                     return;
                 }
@@ -569,20 +592,18 @@ public class EventFishCollectorGUI extends GUI {
      * @param playerId The player's UUID
      */
     private void incrementStreak(UUID playerId) {
+        cleanupExpiredStreaks();
         long currentTime = System.currentTimeMillis();
         long lastSale = lastEventFishSale.getOrDefault(playerId, 0L);
-        
+
         // Check if this is within streak time (24 hours)
-        if (currentTime - lastSale < 24 * 60 * 60 * 1000 || lastSale == 0) {
-            // Increment streak
+        if (currentTime - lastSale < STREAK_TTL_MS || lastSale == 0) {
             int currentStreak = consecutiveSales.getOrDefault(playerId, 0);
-            consecutiveSales.put(playerId, currentStreak + 1);
+            consecutiveSales.put(playerId, Math.min(MAX_STREAK, currentStreak + 1));
         } else {
-            // Reset streak
             consecutiveSales.put(playerId, 1);
         }
-        
-        // Update last sale time
+
         lastEventFishSale.put(playerId, currentTime);
     }
     
@@ -599,52 +620,37 @@ public class EventFishCollectorGUI extends GUI {
     }
     
     /**
-     * Give a random bonus to the player
+     * Give a random bonus to the player based on the current sale earnings
      */
-    private void giveRandomBonus() {
-        // Choose a random bonus type
+    private void giveRandomBonus(double saleEarnings) {
         BonusReward bonusType = BonusReward.fromId(random.nextInt(4));
-        
-        // Get player streak for bonus calculation
-        int streak = consecutiveSales.getOrDefault(player.getUniqueId(), 1);
-        
+        int streak = Math.max(1, Math.min(consecutiveSales.getOrDefault(player.getUniqueId(), 1), MAX_STREAK));
+
         switch (bonusType) {
             case EXP:
-                // Give fishing XP bonus
-                int expBonus = 100 * streak; // 100 base XP per streak level
+                int expBonus = 100 * streak;
                 plugin.getSkillManager().addFishingExp(player, expBonus);
-                
-                // Notify player
                 player.sendMessage("§d§l[BONUS MISTIK] §f" + bonusType.getFormatted(expBonus));
                 break;
-                
+
             case MONEY:
-                // Give money bonus as percentage of their balance
-                int percentBonus = 5 + (streak * 2); // 5% + 2% per streak
-                double balance = economy.getBalance(player);
-                double bonus = balance * (percentBonus / 100.0);
-                
-                // Add the bonus money
-                economy.depositMoney(player, bonus);
-                
-                // Notify player
-                player.sendMessage("§d§l[BONUS MISTIK] §f" + bonusType.getFormatted(percentBonus) + 
-                                   " §7(" + economy.formatMoney(bonus) + ")");
+                int percentBonus = 5 + (streak * 2); // 7% .. 25% of current sale earnings
+                double bonus = calculateMoneyBonus(saleEarnings, streak);
+                if (bonus > 0.0 && economy.depositMoney(player, bonus)) {
+                    player.sendMessage("§d§l[BONUS MISTIK] §f" + bonusType.getFormatted(percentBonus) +
+                                       " §7(" + economy.formatMoney(bonus) + ")");
+                }
                 break;
-                
+
             case BAIT:
-                // Give premium bait based on streak level
                 int baitAmount = Math.min(3, streak);
-                
-                // Get bait from configuration
                 FishingBait bait = plugin.getConfigManager().getFishingBaits().get("rare_bait");
                 if (bait != null) {
-                    // Run command to give bait
-                    Bukkit.dispatchCommand(Bukkit.getConsoleSender(), 
-                            "nusafishing bait rare_bait " + player.getName() + " " + baitAmount);
-                    
-                    // Notify player
-                    player.sendMessage("§d§l[BONUS MISTIK] §f" + bonusType.getFormatted(0) + 
+                    Map<Integer, ItemStack> leftover = player.getInventory().addItem(bait.createItemStack(baitAmount));
+                    for (ItemStack drop : leftover.values()) {
+                        player.getWorld().dropItemNaturally(player.getLocation(), drop);
+                    }
+                    player.sendMessage("§d§l[BONUS MISTIK] §f" + bonusType.getFormatted(0) +
                                        " §7(" + baitAmount + "x)");
                 }
                 break;

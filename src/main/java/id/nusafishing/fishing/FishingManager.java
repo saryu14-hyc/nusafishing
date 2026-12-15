@@ -76,8 +76,9 @@ public class FishingManager {
     private void loadSpecialLocations() {
         specialLocations.clear();
         
-        ConfigurationSection locationsSection = plugin.getConfigManager().getFishingConfig()
-                .getConfigurationSection("special_locations");
+        ConfigurationSection locationsSection = plugin.getConfigManager().getLocationsConfig() != null
+                ? plugin.getConfigManager().getLocationsConfig().getConfigurationSection("special_locations")
+                : null;
         
         if (locationsSection == null) {
             return;
@@ -210,86 +211,62 @@ public class FishingManager {
      * @return The event fish if one can be caught, otherwise null
      */
     public CustomFish checkForEventFish(Player player, Location location) {
-        return checkForEventFish(player, location, null);
+        return checkForEventFish(player, location, null, null);
     }
 
-    /**
-     * Check if an event fish can be caught with explicit active bait
-     * @param player The player fishing
-     * @param location The fishing location
-     * @param bait The active bait being used (or null to search inventory)
-     * @return The event fish if one can be caught, otherwise null
-     */
     public CustomFish checkForEventFish(Player player, Location location, FishingBait bait) {
-        // Get the event manager
+        return checkForEventFish(player, location, null, bait);
+    }
+
+    public CustomFish checkForEventFish(Player player, Location location, FishingRod rod, FishingBait bait) {
         FishingEventManager eventManager = plugin.getEventManager();
-        
-        // Check if an event is active and this location is valid
         if (!eventManager.isEventActive()) {
             return null;
         }
-        
-        // Check biome compatibility
+
         Biome biome = location.getBlock().getBiome();
         if (!eventManager.isEventActiveForBiome(biome)) {
             return null;
         }
-        
-        // Calculate chance based on time elapsed in event - make it slower
-        int eventTimeRemaining = eventManager.getEventTimeRemaining();
-        int eventDuration = plugin.getConfig().getInt("events.duration_minutes", 30) * 60; // in seconds
-        int timeElapsed = eventDuration - eventTimeRemaining;
-        
-        // Much lower initial chance (0.1%) with slower growth rate
-        // Increase up to only 5% at the end of the event
-        double baseChance = 0.001; // 0.1% initial
-        double maxChance = 0.05;  // 5% maximum (was 10%)
-        
-        // Lower the progression rate by using square root function
-        double progressFactor = Math.sqrt(Math.min(1.0, timeElapsed / (double)eventDuration));
-        double currentChance = baseChance + progressFactor * (maxChance - baseChance);
-        
-        // Factor in fishing rod quality more significantly
-        ItemStack fishingRod = player.getInventory().getItemInMainHand();
-        ItemMeta meta = fishingRod.getItemMeta();
-        double rodBonus = 0.0;
-        
-        if (meta != null) {
-            FishingRod rod = null;
-            org.bukkit.persistence.PersistentDataContainer rodContainer = meta.getPersistentDataContainer();
-            org.bukkit.NamespacedKey rodKey = org.bukkit.NamespacedKey.fromString("nusafishing:rod_id");
-            if (rodKey != null && rodContainer.has(rodKey, org.bukkit.persistence.PersistentDataType.STRING)) {
-                rod = getRodById(rodContainer.get(rodKey, org.bukkit.persistence.PersistentDataType.STRING));
-            }
-            if (rod == null) {
-                int cmd = id.nusafishing.compat.CustomModelDataHelper.getCustomModelData(meta);
-                if (cmd > 0) {
-                    rod = getFishingRodByModelData(cmd);
-                }
-            }
 
-            if (rod != null) {
-                // More significant rod bonuses based on tier
-                switch (rod.getTier()) {
-                    case MYTHIC:
-                        rodBonus = 0.05; // +5%
-                        break;
-                    case MASTER:
-                        rodBonus = 0.03; // +3%
-                        break;
-                    case EXPERT:
-                        rodBonus = 0.02; // +2%
-                        break;
-                    case ADVANCED:
-                        rodBonus = 0.01; // +1%
-                        break;
-                    case INTERMEDIATE:
-                        rodBonus = 0.005; // +0.5%
-                        break;
-                    default:
-                        rodBonus = 0.0;
-                }
+        int eventTimeRemaining = eventManager.getEventTimeRemaining();
+        org.bukkit.configuration.file.FileConfiguration eventsCfg =
+                plugin.getConfigManager().getEventsConfig() != null
+                        ? plugin.getConfigManager().getEventsConfig()
+                        : plugin.getConfig();
+        int eventDuration = Math.max(1, eventsCfg.getInt("events.duration_minutes", 30) * 60);
+        int timeElapsed = eventDuration - eventTimeRemaining;
+
+        double baseChance = 0.001; // 0.1% initial
+        double maxChance = 0.05;   // 5% maximum
+
+        // Clamp ratio to [0.0, 1.0] to prevent Math.sqrt(negative) -> NaN
+        double progressRatio = Math.max(0.0, Math.min(1.0, timeElapsed / (double) eventDuration));
+        double progressFactor = Math.sqrt(progressRatio);
+        double currentChance = baseChance + progressFactor * (maxChance - baseChance);
+
+        // Resolve rod from parameter first, falling back to main hand then off hand
+        FishingRod activeRod = rod;
+        if (activeRod == null && plugin.getFishingListener() != null) {
+            ItemStack mainHand = player.getInventory().getItemInMainHand();
+            ItemStack offHand = player.getInventory().getItemInOffHand();
+            if (mainHand != null && mainHand.getType() == org.bukkit.Material.FISHING_ROD) {
+                activeRod = plugin.getFishingListener().getCustomFishingRod(mainHand);
+            } else if (offHand != null && offHand.getType() == org.bukkit.Material.FISHING_ROD) {
+                activeRod = plugin.getFishingListener().getCustomFishingRod(offHand);
             }
+        }
+
+        double rodBonus = 0.0;
+        if (activeRod != null) {
+            rodBonus = switch (activeRod.getTier()) {
+                case MYTHIC -> 0.05;
+                case MASTER -> 0.03;
+                case EXPERT -> 0.02;
+                case ADVANCED -> 0.01;
+                case INTERMEDIATE -> 0.005;
+                default -> 0.0;
+            };
         }
         
         // Factor in bait quality
@@ -375,25 +352,26 @@ public class FishingManager {
         return selectRandomFish(player, rod, activeBait, 0.0);
     }
 
-    public CustomFish selectRandomFish(Player player, FishingRod rod, FishingBait activeBait, double luckNerf) {
-        // Resolve active bait if not explicitly passed
-        if (activeBait == null) {
-            activeBait = findBait(player);
-        }
+    /** Whether the rod's special ability triggers a double catch (EXPERT tier: 20%). */
+    public boolean shouldTriggerDoubleCatch(FishingRod rod) {
+        return rod != null
+                && rod.hasSpecialAbility()
+                && rod.getTier() == FishingRod.RodTier.EXPERT
+                && random.nextDouble() < 0.20;
+    }
 
+    public CustomFish selectRandomFish(Player player, FishingRod rod, FishingBait activeBait, double luckNerf) {
         // Check for event fish first (highest priority) - reduced chance under luck nerf
         if (luckNerf <= 0 || random.nextDouble() >= luckNerf) {
-            CustomFish eventFish = checkForEventFish(player, player.getLocation(), activeBait);
+            CustomFish eventFish = checkForEventFish(player, player.getLocation(), rod, activeBait);
             if (eventFish != null) {
                 return eventFish;
             }
         }
-        
-        // Get location and environment information
+
         Location location = player.getLocation();
         World world = location.getWorld();
 
-        // Calculate tier boost from rod and bait
         int totalTierBoost = 0;
         double qualityBoost = 1.0;
         double weightBoost = 1.0;
@@ -402,9 +380,14 @@ public class FishingManager {
             totalTierBoost += rod.getTier().getTierBoost();
             qualityBoost *= rod.getQualityBoost();
         } else {
-            // Default values for vanilla rod - reduced penalty to help players
             totalTierBoost = 0;
             qualityBoost = 0.9;
+        }
+
+        // Apply player fishing skill quality modifier
+        if (plugin.getSkillManager() != null) {
+            double skillMod = plugin.getSkillManager().getQualityModifier(player);
+            qualityBoost *= (1.0 + (skillMod - 1.0) * 0.5);
         }
 
         // Apply bait boosts
@@ -414,35 +397,73 @@ public class FishingManager {
             weightBoost *= activeBait.getWeightBoost();
         }
 
+        // Apply rod special abilities (Fisch-inspired passives)
+        CustomFish.FishTier forcedTier = null;
+        if (rod != null && rod.hasSpecialAbility()) {
+            switch (rod.getTier()) {
+                case ADVANCED -> {
+                    if (random.nextDouble() < 0.10) {
+                        totalTierBoost += 1;
+                    }
+                }
+                case MASTER -> {
+                    if (random.nextDouble() < 0.05) {
+                        forcedTier = CustomFish.FishTier.LEGENDARY;
+                    }
+                }
+                case MYTHIC -> {
+                    if (random.nextDouble() < 0.10) {
+                        forcedTier = CustomFish.FishTier.MYTHIC;
+                    }
+                }
+                default -> {}
+            }
+        }
+
         // Apply luck nerf to tier, quality, and weight boosts
         if (luckNerf > 0.0) {
             totalTierBoost = (int) Math.round(totalTierBoost * (1.0 - luckNerf));
             qualityBoost = Math.max(0.5, qualityBoost * (1.0 - (luckNerf * 0.5)));
             weightBoost = Math.max(0.5, weightBoost * (1.0 - (luckNerf * 0.5)));
+            if (forcedTier != null && random.nextDouble() < luckNerf) {
+                forcedTier = null;
+            }
         }
 
-        // Add the missing section to populate availableFish
+        double maxPossibleWeight = rod != null ? rod.getMaxWeightCapacity() : 100.0;
+        Map<String, CustomFish> allFish = configManager.getCustomFishes();
+
+        // Forced tier roll from MASTER/MYTHIC rod special ability (respecting maxPossibleWeight)
+        if (forcedTier != null) {
+            CustomFish.FishTier targetTier = forcedTier;
+            List<CustomFish> tierPool = new ArrayList<>();
+            for (CustomFish f : allFish.values()) {
+                if (!f.getId().startsWith("event_")
+                        && f.getBaseTier() == targetTier
+                        && f.getMinWeight() <= maxPossibleWeight) {
+                    tierPool.add(f);
+                }
+            }
+            if (!tierPool.isEmpty()) {
+                CustomFish chosen = tierPool.get(random.nextInt(tierPool.size()));
+                return chosen.createCaughtInstance(totalTierBoost, qualityBoost, weightBoost, maxPossibleWeight);
+            }
+        }
+
         List<CustomFish> availableFish = new ArrayList<>();
         List<Double> fishWeights = new ArrayList<>();
         double totalWeight = 0.0;
-        
-        // Get all fish from config
-        Map<String, CustomFish> allFish = configManager.getCustomFishes();
-        
-        // Get player's special location if any
+
         SpecialLocation specialLocation = getPlayerSpecialLocation(player);
-        
         String timeOfDay = getTimeOfDay(world.getTime());
-        
-        // Calculate weight for each fish and add to available list if catchable
+
         for (CustomFish fish : allFish.values()) {
-            // Skip event fish in normal fishing
             if (fish.getId().startsWith("event_")) continue;
-            
-            // Calculate weight based on various factors
+            // Enforce rod Max Kg capacity: cannot hook fish whose minimum weight exceeds rod capacity
+            if (fish.getMinWeight() > maxPossibleWeight) continue;
+
             double weight = calculateFishWeight(fish, activeBait, specialLocation, timeOfDay);
-            
-            // Apply luck nerf to higher-tier fish weights
+
             if (luckNerf > 0.0 && weight > 0) {
                 switch (fish.getBaseTier()) {
                     case MYTHIC -> weight *= Math.max(0.05, 1.0 - (luckNerf * 1.5));
@@ -452,8 +473,7 @@ public class FishingManager {
                     default -> {}
                 }
             }
-            
-            // If weight > 0, fish can be caught in current conditions
+
             if (weight > 0) {
                 availableFish.add(fish);
                 fishWeights.add(weight);
@@ -461,13 +481,10 @@ public class FishingManager {
             }
         }
 
-        double maxPossibleWeight = rod != null ? rod.getMaxWeightCapacity() : 100.0;
-
-        // Select a random fish using weighted probability
         if (!availableFish.isEmpty() && totalWeight > 0) {
             double randomValue = random.nextDouble() * totalWeight;
             double cumulativeWeight = 0;
-            
+
             for (int i = 0; i < availableFish.size(); i++) {
                 cumulativeWeight += fishWeights.get(i);
                 if (randomValue <= cumulativeWeight) {
@@ -475,8 +492,7 @@ public class FishingManager {
                 }
             }
         }
-        
-        // Tidak ada ikan yang cocok: kembalikan ikan dasar agar pancingan vanilla tetap menangkap sesuatu
+
         CustomFish fallbackFish = configManager.getCustomFishes().get("small_carp");
         if (fallbackFish == null && !configManager.getCustomFishes().isEmpty()) {
             fallbackFish = configManager.getCustomFishes().values().iterator().next();
@@ -558,8 +574,18 @@ public class FishingManager {
             }
         }
         
-        // Location modifier remains the same
-        double locationModifier = (location != null) ? location.fishMultiplier : 1.0;
+        // Special location modifier: genuinely shifts odds toward special_fish and rare tiers
+        double locationModifier = 1.0;
+        if (location != null) {
+            double mult = Math.max(1.0, location.fishMultiplier);
+            if (location.specialFish != null && location.specialFish.contains(fish.getId())) {
+                locationModifier = 3.0 * mult;
+            } else if (fish.getBaseTier().ordinal() >= CustomFish.FishTier.RARE.ordinal()) {
+                locationModifier = mult * (1.0 + Math.max(0.0, location.rareFishChance) * 3.0);
+            } else if (fish.getBaseTier() == CustomFish.FishTier.UNCOMMON) {
+                locationModifier = 1.0 + ((mult - 1.0) * 0.5);
+            }
+        }
         
         // Add time-based factor - legendary, mythic and epic fish more active at night/sunset
         double timeModifier = 1.0;
@@ -602,8 +628,9 @@ public class FishingManager {
      * Get access to the special locations map
      */
     public Map<String, Object> getSpecialLocations() {
-        ConfigurationSection locationsSection = plugin.getConfigManager().getFishingConfig()
-                .getConfigurationSection("special_locations");
+        ConfigurationSection locationsSection = plugin.getConfigManager().getLocationsConfig() != null
+                ? plugin.getConfigManager().getLocationsConfig().getConfigurationSection("special_locations")
+                : null;
         
         if (locationsSection == null) {
             return new HashMap<>();

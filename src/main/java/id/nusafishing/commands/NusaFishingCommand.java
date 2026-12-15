@@ -66,9 +66,15 @@ public class NusaFishingCommand implements CommandExecutor, TabCompleter {
         if (args.length == 0) {
             sender.sendMessage("§b=== NusaFishing Commands ===");
             sender.sendMessage("§f/nusafishing help - Tampilkan bantuan");
-            sender.sendMessage("§f/nusafishing rod <id> [jumlah] - Dapatkan pancingan");
-            sender.sendMessage("§f/nusafishing bait <id> [jumlah] - Dapatkan umpan");
-            sender.sendMessage("§f/nusafishing reload - Muat ulang konfigurasi");
+            if (sender.hasPermission("nusafishing.shop")) {
+                sender.sendMessage("§f/nusafishing shop - Buka toko pancingan & ikan");
+            }
+            if (sender.hasPermission("nusafishing.stats")) {
+                sender.sendMessage("§f/nusafishing stats - Lihat statistik memancing");
+            }
+            if (sender.hasPermission("nusafishing.admin.reload")) {
+                sender.sendMessage("§f/nusafishing reload - Muat ulang konfigurasi");
+            }
             return true;
         }
         
@@ -171,13 +177,7 @@ public class NusaFishingCommand implements CommandExecutor, TabCompleter {
                 }
                 
                 sender.sendMessage("§aMereload konfigurasi plugin...");
-                
-                // Use the new method that properly reloads from disk
-                plugin.getConfigManager().reloadConfigs();
-                
-                // Also reload other dependent systems
-                fishingManager.reloadConfig();
-                
+                plugin.reloadAllConfigurations();
                 sender.sendMessage("§a§lBerhasil! §fKonfigurasi plugin telah dimuat ulang.");
                 return true;
                 
@@ -207,15 +207,17 @@ public class NusaFishingCommand implements CommandExecutor, TabCompleter {
                         
                         sender.sendMessage("§b=== Lokasi Memancing Spesial ===");
                         for (String locId : locations.keySet()) {
-                            ConfigurationSection locSection = plugin.getConfigManager().getFishingConfig()
+                            ConfigurationSection locSection = plugin.getConfigManager().getLocationsConfig()
                                     .getConfigurationSection("special_locations." + locId);
+                            if (locSection == null) continue;
                             String name = locSection.getString("name", locId);
                             double centerX = locSection.getDouble("center_x");
                             double centerZ = locSection.getDouble("center_z");
                             double radius = locSection.getDouble("radius");
-                            
-                            sender.sendMessage(String.format("§f- §b%s §f(§7%s§f): §7X: %.0f, Z: %.0f, Radius: %.0f", 
-                                    name, locId, centerX, centerZ, radius));
+                            String worldStr = locSection.getString("world", "any");
+
+                            sender.sendMessage(String.format("§f- §b%s §f(§7%s§f): §7World: %s, X: %.0f, Z: %.0f, Radius: %.0f",
+                                    name, locId, worldStr, centerX, centerZ, radius));
                         }
                         return true;
                         
@@ -231,7 +233,7 @@ public class NusaFishingCommand implements CommandExecutor, TabCompleter {
                             return true;
                         }
                         
-                        return teleportToLocation((Player) sender, args[2]);
+                        return teleportToLocation((Player) sender, args[2].toLowerCase(java.util.Locale.ROOT));
                         
                     case "create":
                         // Create a new special location
@@ -245,7 +247,11 @@ public class NusaFishingCommand implements CommandExecutor, TabCompleter {
                             return true;
                         }
                         
-                        String newLocationId = args[2].toLowerCase();
+                        String newLocationId = args[2].toLowerCase(java.util.Locale.ROOT);
+                        if (newLocationId.contains(".") || !newLocationId.matches("[a-z0-9_-]+")) {
+                            sender.sendMessage("§cID lokasi hanya boleh menggunakan huruf kecil, angka, '_' atau '-' (tanpa titik)!");
+                            return true;
+                        }
                         double radius = 50.0; // Default radius
                         String name = newLocationId;
                         
@@ -280,7 +286,7 @@ public class NusaFishingCommand implements CommandExecutor, TabCompleter {
                             return true;
                         }
                         
-                        return deleteLocation(sender, args[2]);
+                        return deleteLocation(sender, args[2].toLowerCase(java.util.Locale.ROOT));
                         
                     default:
                         sender.sendMessage("§cSubcommand lokasi tidak valid! Gunakan list, tp, create, atau delete.");
@@ -383,21 +389,22 @@ public class NusaFishingCommand implements CommandExecutor, TabCompleter {
                         if (plugin.getEventManager().isEventActive()) {
                             EventType activeEventType = plugin.getEventManager().getActiveEventType();
                             int timeRemaining = plugin.getEventManager().getEventTimeRemaining();
-                            int eventDuration = plugin.getConfig().getInt("events.duration_minutes", 30) * 60;
+                            org.bukkit.configuration.file.FileConfiguration eventsCfg =
+                                    plugin.getConfigManager().getEventsConfig() != null
+                                            ? plugin.getConfigManager().getEventsConfig()
+                                            : plugin.getConfig();
+                            int eventDuration = Math.max(1, eventsCfg.getInt("events.duration_minutes", 30) * 60);
                             int timeElapsed = eventDuration - timeRemaining;
-                            
-                            // Calculate current chance
-                            double baseChance = 0.01; // 1%
-                            double maxChance = 0.10;  // 10%
-                            double progressFactor = Math.min(1.0, timeElapsed / (double)eventDuration);
+
+                            double baseChance = 0.001;
+                            double maxChance = 0.05;
+                            double progressRatio = Math.max(0.0, Math.min(1.0, timeElapsed / (double) eventDuration));
+                            double progressFactor = Math.sqrt(progressRatio);
                             double currentChance = baseChance + progressFactor * (maxChance - baseChance);
-                            
-                            // Add skill bonus
-                            if (sender instanceof Player) {
-                                Player player = (Player) sender;
+
+                            if (sender instanceof Player player) {
                                 int fishingLevel = plugin.getSkillManager().getFishingLevel(player);
-                                double skillBonus = fishingLevel * 0.001; // 0.1% per level
-                                currentChance += skillBonus;
+                                currentChance += fishingLevel * 0.0005;
                             }
                             
                             sender.sendMessage("§6§l=== Info Event ===");
@@ -569,7 +576,7 @@ public class NusaFishingCommand implements CommandExecutor, TabCompleter {
      * @return true if successful
      */
     private boolean teleportToLocation(Player player, String locationId) {
-        ConfigurationSection locSection = plugin.getConfigManager().getFishingConfig()
+        ConfigurationSection locSection = plugin.getConfigManager().getLocationsConfig()
                 .getConfigurationSection("special_locations." + locationId);
         
         if (locSection == null) {
@@ -580,9 +587,13 @@ public class NusaFishingCommand implements CommandExecutor, TabCompleter {
         double centerX = locSection.getDouble("center_x");
         double centerZ = locSection.getDouble("center_z");
         String name = locSection.getString("name", locationId);
-        
-        // Get current world and find suitable Y coordinate (surface)
-        World world = player.getWorld();
+        String worldName = locSection.getString("world", null);
+
+        World world = (worldName != null && !worldName.isBlank()) ? Bukkit.getWorld(worldName) : player.getWorld();
+        if (world == null) {
+            player.sendMessage("§cWorld '" + worldName + "' untuk lokasi '" + name + "' tidak ditemukan!");
+            return false;
+        }
         int centerY = world.getHighestBlockYAt((int) centerX, (int) centerZ) + 1;
         
         // Create location and teleport
@@ -603,7 +614,7 @@ public class NusaFishingCommand implements CommandExecutor, TabCompleter {
      */
     private boolean createLocation(Player player, String locationId, double radius, String name) {
         // Check if location ID already exists
-        if (plugin.getConfigManager().getFishingConfig().contains("special_locations." + locationId)) {
+        if (plugin.getConfigManager().getLocationsConfig().contains("special_locations." + locationId)) {
             player.sendMessage("§cLokasi dengan ID '" + locationId + "' sudah ada!");
             return false;
         }
@@ -614,16 +625,19 @@ public class NusaFishingCommand implements CommandExecutor, TabCompleter {
         double centerZ = playerLocation.getBlockZ();
         
         // Add new location to config
-        ConfigurationSection specialLocationsSection = plugin.getConfigManager().getFishingConfig()
+        ConfigurationSection specialLocationsSection = plugin.getConfigManager().getLocationsConfig()
                 .getConfigurationSection("special_locations");
         
         if (specialLocationsSection == null) {
-            specialLocationsSection = plugin.getConfigManager().getFishingConfig().createSection("special_locations");
+            specialLocationsSection = plugin.getConfigManager().getLocationsConfig().createSection("special_locations");
         }
         
         ConfigurationSection newLocationSection = specialLocationsSection.createSection(locationId);
         newLocationSection.set("name", name);
         newLocationSection.set("description", "Lokasi memancing spesial");
+        if (playerLocation.getWorld() != null) {
+            newLocationSection.set("world", playerLocation.getWorld().getName());
+        }
         newLocationSection.set("center_x", centerX);
         newLocationSection.set("center_z", centerZ);
         newLocationSection.set("radius", radius);
@@ -632,7 +646,7 @@ public class NusaFishingCommand implements CommandExecutor, TabCompleter {
         newLocationSection.set("special_fish", new ArrayList<String>());
         
         // Save and reload
-        plugin.getConfigManager().saveConfig();
+        plugin.getConfigManager().saveLocationsConfig();
         fishingManager.reloadConfig();
         
         // Give rewards for location creation
@@ -652,20 +666,20 @@ public class NusaFishingCommand implements CommandExecutor, TabCompleter {
      */
     private boolean deleteLocation(CommandSender sender, String locationId) {
         // Check if location exists
-        if (!plugin.getConfigManager().getFishingConfig().contains("special_locations." + locationId)) {
+        if (!plugin.getConfigManager().getLocationsConfig().contains("special_locations." + locationId)) {
             sender.sendMessage("§cLokasi dengan ID '" + locationId + "' tidak ditemukan!");
             return false;
         }
         
         // Get location name before deletion
-        String name = plugin.getConfigManager().getFishingConfig()
+        String name = plugin.getConfigManager().getLocationsConfig()
                 .getString("special_locations." + locationId + ".name", locationId);
         
         // Remove from config
-        plugin.getConfigManager().getFishingConfig().set("special_locations." + locationId, null);
+        plugin.getConfigManager().getLocationsConfig().set("special_locations." + locationId, null);
         
         // Save and reload
-        plugin.getConfigManager().saveConfig();
+        plugin.getConfigManager().saveLocationsConfig();
         fishingManager.reloadConfig();
         
         sender.sendMessage("§aLokasi memancing spesial '§b" + name + "§a' (ID: " + locationId + ") berhasil dihapus!");
@@ -685,38 +699,46 @@ public class NusaFishingCommand implements CommandExecutor, TabCompleter {
             player.sendMessage("§cPancingan dengan ID '" + rodId + "' tidak ditemukan!");
             return false;
         }
-        
-        // Create the fishing rod item
-        ItemStack rodItem = rod.createItemStack();
-        
-        // Set amount and give to player
-        rodItem.setAmount(amount);
-        player.getInventory().addItem(rodItem);
-        
-        player.sendMessage("§aKamu mendapatkan §f" + amount + "x " + rod.getTier().getColor() + rod.getName() + "§a!");
+
+        int safeAmount = Math.max(1, Math.min(amount, 64));
+        boolean dropped = false;
+        // Fishing rods are unstackable (max stack size 1): give 1 per item
+        for (int i = 0; i < safeAmount; i++) {
+            Map<Integer, ItemStack> leftover = player.getInventory().addItem(rod.createItemStack());
+            if (!leftover.isEmpty()) {
+                dropped = true;
+                for (ItemStack drop : leftover.values()) {
+                    player.getWorld().dropItemNaturally(player.getLocation(), drop);
+                }
+            }
+        }
+
+        player.sendMessage("§aKamu mendapatkan §f" + safeAmount + "x " + rod.getTier().getColor() + rod.getName() + "§a!");
+        if (dropped) {
+            player.sendMessage("§e§lPerhatian! §fInventory penuh, sebagian item dijatuhkan ke tanah.");
+        }
         player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 1.0f, 1.0f);
         return true;
     }
-    
-    /**
-     * Give a player a custom bait
-     * @param player The player to give the bait to
-     * @param baitId The ID of the bait in the configuration
-     * @param amount The amount of baits to give
-     * @return true if successful
-     */
+
     private boolean giveBait(Player player, String baitId, int amount) {
         FishingBait bait = plugin.getConfigManager().getFishingBaits().get(baitId);
         if (bait == null) {
             player.sendMessage("§cUmpan dengan ID '" + baitId + "' tidak ditemukan!");
             return false;
         }
-        
-        // Create the bait item and give to player
-        ItemStack baitItem = bait.createItemStack(amount);
-        player.getInventory().addItem(baitItem);
-        
-        player.sendMessage("§aKamu mendapatkan §f" + amount + "x §a" + bait.getName() + "§a!");
+
+        int safeAmount = Math.max(1, Math.min(amount, 64));
+        ItemStack baitItem = bait.createItemStack(safeAmount);
+        Map<Integer, ItemStack> leftover = player.getInventory().addItem(baitItem);
+        if (!leftover.isEmpty()) {
+            for (ItemStack drop : leftover.values()) {
+                player.getWorld().dropItemNaturally(player.getLocation(), drop);
+            }
+            player.sendMessage("§e§lPerhatian! §fInventory penuh, sebagian umpan dijatuhkan ke tanah.");
+        }
+
+        player.sendMessage("§aKamu mendapatkan §f" + safeAmount + "x §a" + bait.getName() + "§a!");
         return true;
     }
     
@@ -761,10 +783,11 @@ public class NusaFishingCommand implements CommandExecutor, TabCompleter {
             return false;
         }
 
-        // Get rod info from persistent data or model data fallback
+        // Get rod info from persistent data or model data fallback via CustomModelDataHelper
         String rodId = FishingListener.readRodId(meta);
-        if (rodId == null && meta.hasCustomModelData()) {
-            FishingRod rodByModel = plugin.getFishingManager().getFishingRodByModelData(meta.getCustomModelData());
+        if (rodId == null && id.nusafishing.compat.CustomModelDataHelper.hasCustomModelData(meta)) {
+            int cmd = id.nusafishing.compat.CustomModelDataHelper.getCustomModelData(meta);
+            FishingRod rodByModel = plugin.getFishingManager().getFishingRodByModelData(cmd);
             if (rodByModel != null) {
                 rodId = rodByModel.getId();
             }
@@ -1013,63 +1036,73 @@ public class NusaFishingCommand implements CommandExecutor, TabCompleter {
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         List<String> completions = new ArrayList<>();
-        
-        if (args.length == 1) {
-            // Main subcommands without duplicates
-            Set<String> subCommands = new LinkedHashSet<>(Arrays.asList("help", "rod", "bait", "repair",
-                    "location", "event", "collector", "sell", "shop", "tournament", "afk", "stats"));
 
-            if (sender.hasPermission("nusafishing.admin")) {
-                subCommands.add("reload");
-            }
+        if (args.length == 1) {
+            Set<String> subCommands = new LinkedHashSet<>();
+            subCommands.add("help");
+            if (sender.hasPermission("nusafishing.rod")) subCommands.add("rod");
+            if (sender.hasPermission("nusafishing.bait")) subCommands.add("bait");
+            if (hasDefaultTruePerm(sender, "nusafishing.repair")) subCommands.add("repair");
+            if (sender.hasPermission("nusafishing.admin")) subCommands.add("location");
+            if (sender.hasPermission("nusafishing.admin")) subCommands.add("event");
+            if (hasDefaultTruePerm(sender, "nusafishing.collector")) subCommands.add("collector");
+            if (hasDefaultTruePerm(sender, "nusafishing.sell")) subCommands.add("sell");
+            if (hasDefaultTruePerm(sender, "nusafishing.shop")) subCommands.add("shop");
+            subCommands.add("tournament");
+            if (hasDefaultTruePerm(sender, "nusafishing.afk")) subCommands.add("afk");
+            if (hasDefaultTruePerm(sender, "nusafishing.stats")) subCommands.add("stats");
+            if (sender.hasPermission("nusafishing.admin.reload")) subCommands.add("reload");
 
             for (String subCommand : subCommands) {
-                if (subCommand.startsWith(args[0].toLowerCase())) {
+                if (subCommand.startsWith(args[0].toLowerCase(java.util.Locale.ROOT))) {
                     completions.add(subCommand);
                 }
             }
         } else if (args.length == 2) {
-            if (args[0].equalsIgnoreCase("stats")) {
+            String sub = args[0].toLowerCase(java.util.Locale.ROOT);
+            if (sub.equals("stats") && hasDefaultTruePerm(sender, "nusafishing.stats")) {
                 return Bukkit.getOnlinePlayers().stream()
                         .map(Player::getName)
-                        .filter(name -> name.toLowerCase().startsWith(args[1].toLowerCase()))
+                        .filter(name -> name.toLowerCase(java.util.Locale.ROOT).startsWith(args[1].toLowerCase(java.util.Locale.ROOT)))
                         .collect(Collectors.toList());
-            } else if (args[0].equalsIgnoreCase("sell") && sender.hasPermission("nusafishing.sell")) {
-                completions.add("all");
-            } else if (args[0].equalsIgnoreCase("rod") && sender.hasPermission("nusafishing.rod")) {
-                // Rod tab completion logic (existing code)
-            } else if (args[0].equalsIgnoreCase("event")) {
-                return Arrays.asList("start", "stop", "info").stream()
-                       .filter(s -> s.startsWith(args[1].toLowerCase()))
-                       .collect(Collectors.toList());
-            } else if (args[0].equalsIgnoreCase("tournament")) {
-                List<String> options = new ArrayList<>();
-                options.add("join");
-                options.add("info");
-                options.add("leaderboard");
-                options.add("schedule");
-                
+            } else if (sub.equals("sell") && sender.hasPermission("nusafishing.sell")) {
+                return filterCompletions(List.of("all"), args[1]);
+            } else if (sub.equals("rod") && sender.hasPermission("nusafishing.rod") && plugin != null && plugin.getConfigManager() != null) {
+                return filterCompletions(new ArrayList<>(plugin.getConfigManager().getFishingRods().keySet()), args[1]);
+            } else if (sub.equals("bait") && sender.hasPermission("nusafishing.bait") && plugin != null && plugin.getConfigManager() != null) {
+                return filterCompletions(new ArrayList<>(plugin.getConfigManager().getFishingBaits().keySet()), args[1]);
+            } else if (sub.equals("location") && sender.hasPermission("nusafishing.admin")) {
+                return filterCompletions(Arrays.asList("list", "tp", "create", "delete"), args[1]);
+            } else if (sub.equals("event") && sender.hasPermission("nusafishing.admin")) {
+                return filterCompletions(Arrays.asList("start", "stop", "info"), args[1]);
+            } else if (sub.equals("tournament")) {
+                List<String> options = new ArrayList<>(Arrays.asList("join", "info", "leaderboard", "schedule"));
                 if (sender.hasPermission("nusafishing.admin.tournament")) {
                     options.add("start");
                     options.add("end");
                 }
-                
                 return filterCompletions(options, args[1]);
             }
-            // Rest of the tab completion logic
-        } else if (args.length == 3 && args[0].equalsIgnoreCase("event") && args[1].equalsIgnoreCase("start")) {
-            return Arrays.stream(EventType.values())
-                   .map(Enum::name)
-                   .filter(s -> s.startsWith(args[2].toUpperCase()))
-                   .collect(Collectors.toList());
-        } else if (args.length == 3 && args[0].equalsIgnoreCase("tournament") && 
-                args[1].equalsIgnoreCase("start") && 
-                sender.hasPermission("nusafishing.admin.tournament")) {
-            return filterCompletions(
-                    new ArrayList<>(plugin.getTournamentManager().getScheduledTournaments().keySet()),
-                    args[2]);
+        } else if (args.length == 3) {
+            String sub = args[0].toLowerCase(java.util.Locale.ROOT);
+            String action = args[1].toLowerCase(java.util.Locale.ROOT);
+            if (sub.equals("event") && action.equals("start") && sender.hasPermission("nusafishing.admin")) {
+                return Arrays.stream(EventType.values())
+                        .map(Enum::name)
+                        .filter(s -> s.startsWith(args[2].toUpperCase(java.util.Locale.ROOT)))
+                        .collect(Collectors.toList());
+            } else if (sub.equals("location") && (action.equals("tp") || action.equals("delete"))
+                    && sender.hasPermission("nusafishing.admin") && fishingManager != null) {
+                return filterCompletions(new ArrayList<>(fishingManager.getSpecialLocations().keySet()), args[2]);
+            } else if (sub.equals("tournament") && action.equals("start")
+                    && sender.hasPermission("nusafishing.admin.tournament")
+                    && plugin != null && plugin.getTournamentManager() != null) {
+                return filterCompletions(
+                        new ArrayList<>(plugin.getTournamentManager().getScheduledTournaments().keySet()),
+                        args[2]);
+            }
         }
-        
+
         return completions;
     }
     
@@ -1079,6 +1112,14 @@ public class NusaFishingCommand implements CommandExecutor, TabCompleter {
      * @param input Current user input to filter by
      * @return Filtered list of options that match the input
      */
+    private boolean hasDefaultTruePerm(CommandSender sender, String perm) {
+        try {
+            return !sender.isPermissionSet(perm) || sender.hasPermission(perm);
+        } catch (Throwable ignored) {
+            return sender.hasPermission(perm);
+        }
+    }
+
     private List<String> filterCompletions(List<String> options, String input) {
         if (input.isEmpty()) {
             return options;
@@ -1208,9 +1249,9 @@ public class NusaFishingCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage("§c§l[TURNAMEN] §fTidak ada turnamen yang sedang berlangsung.");
             return true;
         }
-        
-        // Tampilkan leaderboard sementara
-        plugin.getTournamentManager().broadcastLeaderboard(false);
+
+        // Send leaderboard only to the command sender (avoid global chat broadcast)
+        plugin.getTournamentManager().sendLeaderboard(sender);
         return true;
     }
     

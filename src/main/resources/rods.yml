@@ -1,0 +1,79 @@
+# NusaFishing - Custom Fishing Rods
+fishing_rods:
+  basic_rod:
+    name: "Pancingan Bambu"
+    description: "Pancingan sederhana dari bambu"
+    custom_model_data: 1001
+    durability: 50
+    stamina_modifier: 1.0
+    tier: BASIC
+    special_ability: false
+    price: 1500
+    lure_level: 1
+    max_weight_capacity: 25.0
+
+  intermediate_rod:
+    name: "Pancingan Fiber"
+    description: "Pancingan modern dengan stamina yang lebih baik"
+    custom_model_data: 1002
+    durability: 150
+    stamina_modifier: 0.7
+    tier: INTERMEDIATE
+    special_ability: false
+    price: 7500
+    lure_level: 2
+    max_weight_capacity: 100.0
+
+  advanced_rod:
+    name: "Pancingan Carbon"
+    description: "Pancingan profesional dengan performa terbaik"
+    custom_model_data: 1003
+    durability: 300
+    stamina_modifier: 0.5
+    tier: ADVANCED
+    special_ability: true
+    ability_description: "10% kesempatan mendapat ikan tier lebih tinggi"
+    price: 25000
+    lure_level: 3
+    max_weight_capacity: 500.0
+
+  expert_rod:
+    name: "Pancingan Master"
+    description: "Pancingan hasil tempaan terbaik"
+    custom_model_data: 1004
+    durability: 500
+    stamina_modifier: 0.4
+    tier: EXPERT
+    special_ability: true
+    ability_description: "20% kesempatan double catch"
+    price: 75000
+    lure_level: 4
+    max_weight_capacity: 2500.0
+
+  legendary_rod:
+    name: "Pancingan Legenda Laut"
+    description: "Konon hanya nelayan legendaris yang bisa menggunakannya"
+    custom_model_data: 1005
+    durability: 1000
+    stamina_modifier: 0.3
+    tier: MASTER
+    special_ability: true
+    ability_description: "5% kesempatan mendapat ikan legendaris"
+    price: 250000
+    lure_level: 5
+    max_weight_capacity: 10000.0
+
+  mythic_rod:
+    name: "Pancingan Trisula Samudera"
+    description: "Pancingan sakti yang dialiri kekuatan samudra purba"
+    custom_model_data: 1006
+    durability: 2500
+    stamina_modifier: 0.2
+    tier: MYTHIC
+    special_ability: true
+    ability_description: "10% kesempatan mendapat ikan mistik"
+    price: 750000
+    lure_level: 6
+    max_weight_capacity: 50000.0
+
+# Pengaturan umpan

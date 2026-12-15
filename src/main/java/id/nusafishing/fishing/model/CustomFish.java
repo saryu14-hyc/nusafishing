@@ -103,9 +103,9 @@ public class CustomFish {
         CustomFish fish = new CustomFish(id, name, description, material, customModelData,
                 textureProvider, textureId, minWeight, effectiveMaxWeight, minQuality, maxQuality, basePrice, baseTier);
         
-        // Generate random weight with boost applied
+        // Generate random weight with boost applied, capped at rod's effectiveMaxWeight
         double weightRange = Math.max(0.0, effectiveMaxWeight - minWeight);
-        double boostedMaxWeight = minWeight + (weightRange * Math.max(0.0, weightBoost));
+        double boostedMaxWeight = Math.min(effectiveMaxWeight, minWeight + (weightRange * Math.max(0.0, weightBoost)));
         
         double randomValue = Math.pow(random.nextDouble(), 0.7);
         fish.weight = minWeight + (randomValue * Math.max(0.0, boostedMaxWeight - minWeight));
@@ -115,8 +115,8 @@ public class CustomFish {
         int qualityRange = Math.max(1, boostedMaxQuality - minQuality + 1);
         fish.quality = minQuality + random.nextInt(qualityRange);
         
-        // Calculate actual tier and ENSURE it's never null
-        FishTier calculatedTier = calculateActualTier(fish.quality, fish.weight, tierBoost);
+        // Calculate actual tier on the caught fish instance (uses effectiveMaxWeight)
+        FishTier calculatedTier = fish.calculateActualTier(fish.quality, fish.weight, tierBoost);
         // Safety check - if calculation returns null, use the base tier
         fish.actualTier = (calculatedTier != null) ? calculatedTier : baseTier;
         

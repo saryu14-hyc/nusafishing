@@ -72,10 +72,14 @@ public class ConfigEventFish {
             eventTypeFishMap.put(eventType, new ArrayList<>());
         }
         
-        // Get the event fish section from config
-        ConfigurationSection eventFishSection = plugin.getConfig().getConfigurationSection("event_fish");
+        // Get the event fish section from events.yml (fallback to config.yml)
+        org.bukkit.configuration.file.FileConfiguration eventsCfg =
+                plugin.getConfigManager() != null && plugin.getConfigManager().getEventsConfig() != null
+                        ? plugin.getConfigManager().getEventsConfig()
+                        : plugin.getConfig();
+        ConfigurationSection eventFishSection = eventsCfg.getConfigurationSection("event_fish");
         if (eventFishSection == null) {
-            plugin.getLogger().warning("No event_fish section found in config.yml!");
+            plugin.getLogger().warning("No event_fish section found in events.yml!");
             return;
         }
         

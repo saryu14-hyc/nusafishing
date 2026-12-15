@@ -68,25 +68,31 @@ public class NusaFishingPlaceholders extends PlaceholderExpansion {
             
             // Experience dan level
             if (identifier.equals("fishing_level")) {
-                return String.valueOf(plugin.getSkillManager().getFishingLevel(player.getUniqueId()));
+                return plugin.getSkillManager() != null
+                        ? String.valueOf(plugin.getSkillManager().getFishingLevel(player.getUniqueId()))
+                        : "1";
             }
-            
+
             if (identifier.equals("fishing_exp")) {
-                return String.valueOf(plugin.getSkillManager().getFishingExperience(player.getUniqueId()));
+                return plugin.getSkillManager() != null
+                        ? String.valueOf(plugin.getSkillManager().getFishingExperience(player.getUniqueId()))
+                        : "0";
             }
 
             // Stamina
             if (identifier.equals("stamina")) {
-                return String.format("%.1f", plugin.getStaminaManager().getStamina(player.getUniqueId()));
+                double val = plugin.getStaminaManager() != null ? plugin.getStaminaManager().getStamina(player.getUniqueId()) : 0.0;
+                return String.format(java.util.Locale.US, "%.1f", val);
             }
 
             if (identifier.equals("max_stamina")) {
-                return String.format("%.1f", plugin.getStaminaManager().getMaxStamina(player.getUniqueId()));
+                double val = plugin.getStaminaManager() != null ? plugin.getStaminaManager().getMaxStamina(player.getUniqueId()) : 100.0;
+                return String.format(java.util.Locale.US, "%.1f", val);
             }
-            
+
             // Ikan terbesar
             if (identifier.equals("largest_fish_weight")) {
-                return String.format("%.2f", statsManager.getLargestFishWeight(player.getUniqueId()));
+                return String.format(java.util.Locale.US, "%.2f", statsManager.getLargestFishWeight(player.getUniqueId()));
             }
             
             if (identifier.equals("largest_fish_name")) {
@@ -134,7 +140,7 @@ public class NusaFishingPlaceholders extends PlaceholderExpansion {
                 int rank = Integer.parseInt(rankStr.trim());
                 Map.Entry<UUID, Double> entry = statsManager.getTopLargestFish(rank);
                 if (entry != null) {
-                    return String.format("%.2f", entry.getValue());
+                    return String.format(java.util.Locale.US, "%.2f", entry.getValue());
                 }
                 return "0.0";
             } catch (NumberFormatException e) {
@@ -145,7 +151,7 @@ public class NusaFishingPlaceholders extends PlaceholderExpansion {
         
         if (identifier.startsWith("top_largest_fish_")) {
             try {
-                int rank = Integer.parseInt(identifier.substring("top_largest_fish_".length()));
+                int rank = Integer.parseInt(identifier.substring("top_largest_fish_".length()).trim());
                 Map.Entry<UUID, Double> entry = statsManager.getTopLargestFish(rank);
                 if (entry != null) {
                     String playerName = Bukkit.getOfflinePlayer(entry.getKey()).getName();
@@ -153,7 +159,8 @@ public class NusaFishingPlaceholders extends PlaceholderExpansion {
                 }
                 return "Tidak Ada";
             } catch (NumberFormatException e) {
-                return "Rank Invalid";
+                plugin.getLogger().warning("Invalid rank format in placeholder: " + identifier);
+                return "Tidak Ada";
             }
         }
         

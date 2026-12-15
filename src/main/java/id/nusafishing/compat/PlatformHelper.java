@@ -1,18 +1,18 @@
 package id.nusafishing.compat;
 
 /**
- * Platform helper - Base version for Java 21+ (Minecraft 1.21.x baseline).
+ * Platform helper - Java 25 runtime baseline.
  */
 public class PlatformHelper {
     public static int getJavaRelease() {
-        return 21;
+        return 25;
     }
 
     public static String getRuntimeStrategy() {
-        return "Java 21 Base (Spigot/Paper 1.21.x compatible)";
+        return "Java 25 (Paper 1.21+ / 26.2+)";
     }
 
     public static boolean isJava25Optimized() {
-        return false;
+        return true;
     }
 }

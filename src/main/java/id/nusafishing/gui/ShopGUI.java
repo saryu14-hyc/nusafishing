@@ -252,8 +252,8 @@ public class ShopGUI extends GUI {
                 .lore("§7Pilih ikan untuk dijual")
                 .build());
         
-        // Add a "Sell All" button
-        setItem(49, new ItemBuilder(Material.GOLD_INGOT)
+        // Add a "Sell All" button (slot 51 so it doesn't collide with slot 49 page indicator)
+        setItem(51, new ItemBuilder(Material.GOLD_INGOT)
                 .name("§e§lJual Semua Ikan")
                 .lore("§7Klik untuk menjual semua ikan di inventory")
                 .build(), () -> {
@@ -298,7 +298,7 @@ public class ShopGUI extends GUI {
                 lore.add("");
                 lore.add("§a► Klik untuk menjual");
                 
-                ItemStack displayItem = new ItemBuilder(fishItem)
+                ItemStack displayItem = new ItemBuilder(fishItem.clone())
                         .lore(lore)
                         .build();
                 

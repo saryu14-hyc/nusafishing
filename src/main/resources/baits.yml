@@ -1,0 +1,74 @@
+# NusaFishing - Custom Fishing Baits
+fishing_baits:
+  worm:
+    name: "Cacing Tanah"
+    description: "Umpan dasar untuk ikan kecil"
+    material: WHEAT_SEEDS
+    custom_model_data: 2001
+    valid_fish: [small_carp, small_catfish, small_tilapia]
+    attraction_modifier: 3.0
+    tier_boost: 0
+    uses_per_item: 5
+    price: 10
+    quality_boost: 1.25
+    weight_boost: 1.20
+
+  cricket:
+    name: "Jangkrik"
+    description: "Umpan untuk ikan sedang"
+    material: BEETROOT_SEEDS
+    custom_model_data: 2002
+    valid_fish: [carp, catfish, tilapia, small_snakehead]
+    attraction_modifier: 4.0
+    tier_boost: 1
+    uses_per_item: 7
+    price: 20
+    quality_boost: 1.35
+    weight_boost: 1.30
+
+  small_fish:
+    name: "Ikan Kecil"
+    description: "Umpan untuk ikan predator"
+    material: TROPICAL_FISH
+    custom_model_data: 2003
+    valid_fish: [snakehead, giant_catfish, barracuda]
+    attraction_modifier: 5.0
+    tier_boost: 2
+    uses_per_item: 4
+    price: 50
+    quality_boost: 1.50
+    weight_boost: 1.45
+
+  rare_bait:
+    name: "Umpan Premium"
+    description: "Umpan berkualitas tinggi untuk semua ikan"
+    material: HEART_OF_THE_SEA
+    custom_model_data: 2004
+    valid_fish: []              # Bisa menangkap semua ikan
+    attraction_modifier: 8.0
+    tier_boost: 3
+    uses_per_item: 3
+    price: 100
+    quality_boost: 2.0
+    weight_boost: 2.0
+
+# Pengaturan ikan dengan tier
+# ==============================================================================
+# PANDUAN PENGGUNAAN TEKSTUR / ITEM PROVIDER (Vanilla, Nexo, Oraxen, ItemsAdder):
+# Untuk menggunakan tekstur custom pada ikan manapun di bawah, tambahkan:
+#   texture_provider: vanilla | nexo | oraxen | itemsadder
+#   texture_id: "<id_item>"
+#   material: COD / SALMON      # Fallback jika plugin tekstur tidak aktif
+#   custom_model_data: 3001     # Fallback integer CMD / resource pack vanilla
+#
+# CONTOH PENERAPAN PADA IKAN (cukup terapkan pada ikan yang diinginkan):
+#   # Nexo:
+#   #   texture_provider: nexo
+#   #   texture_id: "koi_fish"
+#   # Oraxen:
+#   #   texture_provider: oraxen
+#   #   texture_id: "mystic_bass"
+#   # ItemsAdder:
+#   #   texture_provider: itemsadder
+#   #   texture_id: "nusafishing:abyssal_trout"
+# ==============================================================================

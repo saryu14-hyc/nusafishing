@@ -35,6 +35,8 @@ public abstract class GUI {
         inventory.setItem(slot, item);
         if (clickHandler != null) {
             clickHandlers.put(slot, clickHandler);
+        } else {
+            clickHandlers.remove(slot);
         }
     }
     
@@ -67,6 +69,10 @@ public abstract class GUI {
 
     public InventoryClickEvent getLastClickEvent() {
         return lastClickEvent;
+    }
+
+    public Inventory getInventory() {
+        return inventory;
     }
     
     /**

@@ -92,13 +92,21 @@ public class ItemProviderManager {
                 ? textureProvider.trim().toLowerCase()
                 : "vanilla";
 
-        if (!providerKey.equals("vanilla") && textureId != null && !textureId.isBlank()) {
+        if (textureId != null && !textureId.isBlank()) {
             ItemTextureProvider provider = providers.get(providerKey);
             if (provider != null) {
                 if (provider.isAvailable()) {
                     ItemStack customItem = provider.buildItem(textureId);
                     if (customItem != null) {
-                        return customItem.clone();
+                        ItemStack resolved = customItem.clone();
+                        if (providerKey.equals("vanilla") && customModelData > 0) {
+                            ItemMeta meta = resolved.getItemMeta();
+                            if (meta != null) {
+                                CustomModelDataHelper.applyCustomModelData(meta, customModelData);
+                                resolved.setItemMeta(meta);
+                            }
+                        }
+                        return resolved;
                     } else {
                         logger.fine(() -> "[ItemProviderManager] Provider '" + providerKey + "' returned null for item '" + textureId + "', using vanilla fallback.");
                     }

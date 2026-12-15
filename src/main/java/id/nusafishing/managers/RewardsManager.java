@@ -139,8 +139,9 @@ public class RewardsManager {
         // Berikan hadiah uang jika ekonomi diaktifkan
         double money = section.getDouble("money", 0);
         if (money > 0 && plugin.getEconomyManager().isEconomyEnabled()) {
-            plugin.getEconomyManager().depositMoney(player, money);
-            player.sendMessage("§a+" + plugin.getEconomyManager().formatMoney(money) + " §7(Reward lokasi memancing)");
+            if (plugin.getEconomyManager().depositMoney(player, money)) {
+                player.sendMessage("§a+" + plugin.getEconomyManager().formatMoney(money) + " §7(Reward lokasi memancing)");
+            }
         }
         
         // Berikan poin pengalaman

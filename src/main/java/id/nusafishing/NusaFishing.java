@@ -157,7 +157,11 @@ public class NusaFishing extends JavaPlugin {
         if (afkFishingManager != null) {
             afkFishingManager.cleanup();
         }
-        
+
+        // Cleanup static collector streak cache and clear static plugin reference
+        id.nusafishing.gui.EventFishCollectorGUI.cleanupExpiredStreaks();
+        instance = null;
+
         LOGGER.info("NusaFishing disabled");
     }
     
@@ -220,14 +224,13 @@ public class NusaFishing extends JavaPlugin {
     }
     
     public void reloadAllConfigurations() {
-        // Reload main config
-        reloadConfig();
-        
-        // Reload fishing config
-        configManager.reloadConfigs();
-        
-        // Reload event fish from config
-        ConfigEventFish.loadFromConfig(this);
+        // Reload configManager (which reloads config.yml, split configs, event fish, and rewards)
+        if (configManager != null) {
+            configManager.reloadConfigs();
+        } else {
+            reloadConfig();
+            ConfigEventFish.loadFromConfig(this);
+        }
 
         // Reload stamina manager config
         if (staminaManager != null) {
@@ -238,20 +241,22 @@ public class NusaFishing extends JavaPlugin {
         if (auraSkillsHook != null) {
             auraSkillsHook.checkAvailability();
         }
-        
+
         // Reload dependent systems
-        fishingManager.reloadConfig();
-        
+        if (fishingManager != null) {
+            fishingManager.reloadConfig();
+        }
+
         // Reschedule price update task if needed
         if (priceUpdateTask != null) {
             priceUpdateTask.cancel();
             priceUpdateTask = null;
         }
         if (economyManager != null && economyManager.isEconomyEnabled()) {
-            priceUpdateTask = getServer().getScheduler().runTaskTimer(this, 
-                () -> economyManager.regeneratePrices(), 
-                20 * 60 * 15,
-                20 * 60 * 15
+            priceUpdateTask = getServer().getScheduler().runTaskTimer(this,
+                () -> economyManager.regeneratePrices(),
+                20L * 60L * 15L,
+                20L * 60L * 15L
             );
         }
 

@@ -34,6 +34,9 @@ public class PlayerSkillManager {
             }
         }
         this.dataConfig = YamlConfiguration.loadConfiguration(dataFile);
+        for (Player online : org.bukkit.Bukkit.getOnlinePlayers()) {
+            loadPlayerData(online);
+        }
     }
     
     public void loadPlayerData(Player player) {
@@ -47,7 +50,7 @@ public class PlayerSkillManager {
         fishingExperience.put(playerId, exp);
     }
     
-    public void savePlayerData(Player player) {
+    public synchronized void savePlayerData(Player player) {
         UUID playerId = player.getUniqueId();
         String path = playerId.toString();
 
@@ -63,13 +66,31 @@ public class PlayerSkillManager {
     }
 
     public void unloadPlayerData(Player player) {
-        savePlayerData(player);
         UUID playerId = player.getUniqueId();
-        fishingLevels.remove(playerId);
-        fishingExperience.remove(playerId);
+        String name = player.getName();
+        int level = fishingLevels.containsKey(playerId)
+                ? fishingLevels.remove(playerId)
+                : dataConfig.getInt(playerId.toString() + ".fishing_level", 1);
+        int exp = fishingExperience.containsKey(playerId)
+                ? fishingExperience.remove(playerId)
+                : dataConfig.getInt(playerId.toString() + ".fishing_exp", 0);
+
+        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+            synchronized (this) {
+                String path = playerId.toString();
+                dataConfig.set(path + ".name", name);
+                dataConfig.set(path + ".fishing_level", level);
+                dataConfig.set(path + ".fishing_exp", exp);
+                try {
+                    dataConfig.save(dataFile);
+                } catch (IOException e) {
+                    plugin.getLogger().severe("Could not save player data for " + name + ": " + e.getMessage());
+                }
+            }
+        });
     }
-    
-    public void saveAllData() {
+
+    public synchronized void saveAllData() {
         Map<UUID, Integer> levelsSnapshot = new HashMap<>(fishingLevels);
         Map<UUID, Integer> expSnapshot = new HashMap<>(fishingExperience);
         for (UUID playerId : levelsSnapshot.keySet()) {
@@ -86,11 +107,13 @@ public class PlayerSkillManager {
     }
     
     public int getFishingLevel(Player player) {
-        return fishingLevels.getOrDefault(player.getUniqueId(), 1);
+        if (player == null) return 1;
+        return getFishingLevel(player.getUniqueId());
     }
-    
+
     public int getFishingExperience(Player player) {
-        return fishingExperience.getOrDefault(player.getUniqueId(), 0);
+        if (player == null) return 0;
+        return getFishingExperience(player.getUniqueId());
     }
     
     public int getFishingLevel(UUID playerId) {
@@ -110,6 +133,9 @@ public class PlayerSkillManager {
     public void addFishingExp(Player player, int expAmount) {
         if (player == null || expAmount <= 0) return;
         UUID playerId = player.getUniqueId();
+        if (!fishingLevels.containsKey(playerId)) {
+            loadPlayerData(player);
+        }
         int currentExp = fishingExperience.getOrDefault(playerId, 0);
         int currentLevel = fishingLevels.getOrDefault(playerId, 1);
         

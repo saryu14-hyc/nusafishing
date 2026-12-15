@@ -15,11 +15,14 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
+import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerFishEvent;
 import org.bukkit.event.player.PlayerFishEvent.State;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerItemHeldEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -173,18 +176,15 @@ public class FishingListener implements Listener {
                 return;
             }
 
-            UUID playerId = player.getUniqueId();
-            FishingBait bait = activeBaits.remove(playerId);
-            if (bait != null) {
-                bait.consumeUse(player);
-            }
+            // Consume active bait and verify consumption succeeded (prevents free-bait exploit)
+            FishingBait bait = consumeActiveBait(player);
 
             // Check if player is in AFK auto-fishing mode
             if (plugin.getAfkFishingManager().isAfk(player)) {
                 double luckNerf = plugin.getAfkFishingManager().getLuckNerf();
                 CustomFish fish = fishingManager.selectRandomFish(player, customRod, bait, luckNerf);
+                removePlayerFishingHook(player);
                 if (fish != null) {
-                    removePlayerFishingHook(player);
                     plugin.getAfkFishingManager().handleAfkBite(player, fish, fishingRod, customRod);
                 }
                 return;
@@ -193,14 +193,21 @@ public class FishingListener implements Listener {
             // Process catch directly (vanilla rod or custom rod when minigame was not active)
             CustomFish fish = fishingManager.selectRandomFish(player, customRod, bait);
             if (fish != null) {
-                Map<Integer, ItemStack> leftover = player.getInventory().addItem(fish.createItemStack());
+                boolean doubleCatch = fishingManager.shouldTriggerDoubleCatch(customRod);
+                ItemStack caughtItem = fish.createItemStack();
+                if (doubleCatch) {
+                    caughtItem.setAmount(2);
+                }
+                Map<Integer, ItemStack> leftover = player.getInventory().addItem(caughtItem);
                 if (!leftover.isEmpty()) {
                     for (ItemStack drop : leftover.values()) {
                         player.getWorld().dropItemNaturally(player.getLocation(), drop);
                     }
                     player.sendMessage("§e§lPerhatian! §fInventory kamu penuh, ikan dijatuhkan ke tanah.");
                 }
-                player.sendMessage("§aKamu menangkap §f" + fish.getName() + "§a!");
+                player.sendMessage(doubleCatch
+                        ? "§6§l✦ DOUBLE CATCH! §aKamu menangkap §f2x " + fish.getName() + "§a!"
+                        : "§aKamu menangkap §f" + fish.getName() + "§a!");
                 player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.0f);
                 
                 // Record the catch in statistics
@@ -241,15 +248,73 @@ public class FishingListener implements Listener {
     
     @EventHandler
     public void onInventoryOpen(InventoryOpenEvent event) {
-        if (!(event.getPlayer() instanceof Player)) return;
-        
-        Player player = (Player) event.getPlayer();
-        
-        // If the player is in a minigame, end it (fish escapes)
+        if (!(event.getPlayer() instanceof Player player)) return;
+
         if (isPlayerInMinigame(player)) {
             player.sendMessage("§c§lIkan lolos! §fKamu membuka inventory saat memancing.");
             strikeMinigame.endMinigameAbort(player);
         }
+    }
+
+    @EventHandler
+    public void onPlayerDropItem(PlayerDropItemEvent event) {
+        Player player = event.getPlayer();
+        if (isPlayerInMinigame(player) && event.getItemDrop().getItemStack().getType() == Material.FISHING_ROD) {
+            player.sendMessage("§c§lIkan lolos! §fKamu menjatuhkan pancingan saat minigame.");
+            strikeMinigame.endMinigameAbort(player);
+        }
+    }
+
+    @EventHandler
+    public void onPlayerItemHeld(PlayerItemHeldEvent event) {
+        Player player = event.getPlayer();
+        if (isPlayerInMinigame(player) && event.getNewSlot() != event.getPreviousSlot()) {
+            ItemStack nextItem = player.getInventory().getItem(event.getNewSlot());
+            ItemStack offHand = player.getInventory().getItemInOffHand();
+            boolean stillHoldingRod = (nextItem != null && nextItem.getType() == Material.FISHING_ROD)
+                    || (offHand != null && offHand.getType() == Material.FISHING_ROD);
+            if (!stillHoldingRod) {
+                player.sendMessage("§c§lIkan lolos! §fKamu mengganti item saat memancing.");
+                strikeMinigame.endMinigameAbort(player);
+            }
+        }
+    }
+
+    @EventHandler
+    public void onPlayerSwapHands(PlayerSwapHandItemsEvent event) {
+        Player player = event.getPlayer();
+        if (isPlayerInMinigame(player)) {
+            player.sendMessage("§c§lIkan lolos! §fKamu menukar tangan saat memancing.");
+            strikeMinigame.endMinigameAbort(player);
+        }
+    }
+
+    /** Record cast timestamp (also used by AFK auto-recast). */
+    public void recordCastTime(UUID playerId) {
+        if (playerId != null) {
+            lastCastTime.put(playerId, System.currentTimeMillis());
+        }
+    }
+
+    /**
+     * Consume the cached active bait (falling back to inventory if moved).
+     * Returns the bait ONLY if a charge was actually consumed, preventing infinite-bait exploits.
+     */
+    private FishingBait consumeActiveBait(Player player) {
+        UUID playerId = player.getUniqueId();
+        FishingBait bait = activeBaits.remove(playerId);
+        if (bait != null) {
+            if (bait.consumeUse(player)) {
+                return bait;
+            }
+            // Cached bait is gone from inventory; check if another bait is present
+            FishingBait fallback = selectBaitFromInventory(player);
+            if (fallback != null && fallback.consumeUse(player)) {
+                return fallback;
+            }
+            return null;
+        }
+        return null;
     }
     
     private void handleFishingCast(PlayerFishEvent event, Player player, ItemStack fishingRod, FishingRod customRod) {
@@ -271,10 +336,10 @@ public class FishingListener implements Listener {
             return;
         }
         
-        // Check rod durability
+        // Check rod durability (must have enough to cover cast loss)
         if (customRod != null) {
             int currentDurability = getRodDurability(fishingRod);
-            if (currentDurability <= 0) {
+            if (currentDurability < DURABILITY_LOSS_ON_CAST) {
                 event.setCancelled(true);
                 player.sendMessage("§cPancingan kamu rusak! Perbaiki menggunakan /nusafishing repair");
                 return;
@@ -387,23 +452,17 @@ public class FishingListener implements Listener {
             }
         }
         
-        // Get active bait
-        UUID playerId = player.getUniqueId();
-        FishingBait bait = activeBaits.remove(playerId);
-        
-        // Consume bait if available
-        if (bait != null) {
-            boolean consumed = bait.consumeUse(player);
-            
-            if (consumed) {
-                if (id.nusafishing.compat.CompatibilityHelper.BUBBLE != null) {
-                    player.spawnParticle(id.nusafishing.compat.CompatibilityHelper.BUBBLE, 
-                        player.getLocation().add(0, 0.5, 0), 
-                        10, 0.2, 0.2, 0.2, 0.1);
-                }
-            }
+        // Consume active bait and verify consumption succeeded (prevents free-bait exploit)
+        FishingBait bait = consumeActiveBait(player);
+        if (bait != null && id.nusafishing.compat.CompatibilityHelper.BUBBLE != null) {
+            player.spawnParticle(id.nusafishing.compat.CompatibilityHelper.BUBBLE,
+                    player.getLocation().add(0, 0.5, 0),
+                    10, 0.2, 0.2, 0.2, 0.1);
         }
-        
+
+        // Always remove hook on bite so no dangling hook remains even if fish selection returns null
+        removePlayerFishingHook(player);
+
         // Check if player is in AFK auto-fishing mode
         if (plugin.getAfkFishingManager().isAfk(player)) {
             double luckNerf = plugin.getAfkFishingManager().getLuckNerf();
@@ -412,27 +471,21 @@ public class FishingListener implements Listener {
                 player.sendMessage("§c§oTidak bisa menemukan ikan yang cocok untuk ditangkap.");
                 return;
             }
-            removePlayerFishingHook(player);
             plugin.getAfkFishingManager().handleAfkBite(player, fish, fishingRod, customRod);
             return;
         }
 
         // Select a random fish based on player's location, rod, and active bait
         CustomFish fish = fishingManager.selectRandomFish(player, customRod, bait);
-        
-        // Debug message to help diagnose the issue
+
         if (fish == null) {
             player.sendMessage("§c§oTidak bisa menemukan ikan yang cocok untuk ditangkap.");
             return;
         }
-        
-        // TAMBAHAN: Hapus fishing hook segera setelah ikan menggigit
-        // sehingga pemain harus melempar kembali setelah gigitan
-        removePlayerFishingHook(player);
-        
+
         // Memulai minigame tangkap ikan
         int durabilityLoss = customRod != null ? DURABILITY_LOSS_ON_CATCH : 0;
-        
+
         // Start the fishing minigame with the selected fish immediately
         strikeMinigame.startStrikeGame(player, fish, fishingRod, durabilityLoss);
         // Set metadata to mark player as in minigame

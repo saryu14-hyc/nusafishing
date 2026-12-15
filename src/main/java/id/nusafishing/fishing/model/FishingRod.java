@@ -117,9 +117,9 @@ public class FishingRod {
     public int getLureLevel() { return lureLevel; }
     public double getMaxWeightCapacity() { return maxWeightCapacity; }
     
-    // Quality boost based on rod tier (affects fish quality)
+    // Quality boost based on rod tier (affects fish quality: 0%, 10%, 20%, 30%, 40%, 50%)
     public double getQualityBoost() {
-        return 1.0 + ((tier.ordinal()) * 0.1);  // 0%, 10%, 20%, 30%, 40%
+        return 1.0 + ((tier.ordinal()) * 0.1);
     }
 
     /**

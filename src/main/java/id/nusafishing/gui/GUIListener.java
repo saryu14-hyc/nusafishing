@@ -41,10 +41,12 @@ public class GUIListener implements Listener {
     
     @EventHandler
     public void onInventoryClose(InventoryCloseEvent event) {
-        if (!(event.getPlayer() instanceof Player)) return;
-        
-        Player player = (Player) event.getPlayer();
-        GUI.removePlayer(player);
+        if (!(event.getPlayer() instanceof Player player)) return;
+
+        GUI gui = GUI.getOpenGUI(player);
+        if (gui != null && gui.getInventory().equals(event.getInventory())) {
+            GUI.removePlayer(player);
+        }
     }
     
     @EventHandler

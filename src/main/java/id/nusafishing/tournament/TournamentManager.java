@@ -48,6 +48,8 @@ public class TournamentManager implements Listener {
 
     // Waktu minimum antara turnamen (dalam menit)
     private int minTimeBetweenTournaments = 60;
+    private boolean autoSchedule = true;
+    private long lastTournamentEndTime = 0L;
 
     public TournamentManager(NusaFishing plugin) {
         this.plugin = plugin;
@@ -129,7 +131,8 @@ public class TournamentManager implements Listener {
         }
         
         // Baca konfigurasi
-        minTimeBetweenTournaments = config.getInt("tournaments.min_time_between_tournaments", 60);
+        minTimeBetweenTournaments = Math.max(0, config.getInt("tournaments.min_time_between_tournaments", 60));
+        autoSchedule = config.getBoolean("tournaments.auto_schedule", true);
         
         // Muat turnamen terjadwal
         loadScheduledTournaments();
@@ -233,8 +236,10 @@ public class TournamentManager implements Listener {
                 double money = pendingRewardsConfig.getDouble(key + ".money", 0.0);
                 List<String> commands = pendingRewardsConfig.getStringList(key + ".commands");
 
-                if (money > 0 && plugin.getEconomyManager().isEconomyEnabled()) {
-                    plugin.getEconomyManager().depositMoney(player, money);
+                boolean moneyPending = money > 0;
+                if (moneyPending && plugin.getEconomyManager().isEconomyEnabled()
+                        && plugin.getEconomyManager().depositMoney(player, money)) {
+                    moneyPending = false;
                 }
 
                 if (exp > 0) {
@@ -254,7 +259,13 @@ public class TournamentManager implements Listener {
                 player.sendMessage("§a§l[TURNAMEN] §fKamu menerima hadiah turnamen yang tertunda!");
                 player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.0f);
 
-                pendingRewardsConfig.set(key, null);
+                if (moneyPending) {
+                    // Preserve unclaimed money if economy provider was unavailable or deposit failed
+                    pendingRewardsConfig.set(key + ".exp", 0);
+                    pendingRewardsConfig.set(key + ".commands", java.util.Collections.emptyList());
+                } else {
+                    pendingRewardsConfig.set(key, null);
+                }
                 try {
                     pendingRewardsConfig.save(pendingRewardsFile);
                 } catch (IOException e) {
@@ -286,30 +297,41 @@ public class TournamentManager implements Listener {
      * Cek apakah ada turnamen terjadwal yang harus dimulai
      */
     private void checkScheduledTournaments() {
-        if (activeTournament != null) return; // Jangan mulai turnamen baru jika ada yang sedang berjalan
+        if (!autoSchedule || activeTournament != null) return;
+
+        long nowMs = System.currentTimeMillis();
+        if (lastTournamentEndTime > 0 && minTimeBetweenTournaments > 0) {
+            long minGapMs = minTimeBetweenTournaments * 60L * 1000L;
+            if ((nowMs - lastTournamentEndTime) < minGapMs) {
+                return;
+            }
+        }
 
         java.time.LocalDateTime now = java.time.LocalDateTime.now();
-        java.time.LocalDate today = now.toLocalDate();
-        String currentDayOfWeek = now.getDayOfWeek().toString();
+        java.time.LocalDate[] candidateDates = new java.time.LocalDate[] {
+                now.toLocalDate(),
+                now.toLocalDate().minusDays(1) // Handle 23:56-23:59 schedules checked past midnight
+        };
 
         for (Tournament tournament : scheduledTournaments.values()) {
-            if (!tournament.isAutoStart()) continue;
+            if (!tournament.isAutoStart() || tournament.getDaysOfWeek() == null) continue;
 
-            boolean dayMatches = tournament.getDaysOfWeek() != null &&
-                    tournament.getDaysOfWeek().stream().anyMatch(d -> d.equalsIgnoreCase(currentDayOfWeek));
-            if (!dayMatches) continue;
+            for (java.time.LocalDate date : candidateDates) {
+                String dayName = date.getDayOfWeek().toString();
+                boolean dayMatches = tournament.getDaysOfWeek().stream()
+                        .anyMatch(d -> d.equalsIgnoreCase(dayName));
+                if (!dayMatches) continue;
 
-            // Jangan jalankan turnamen yang sama lebih dari sekali di hari yang sama
-            if (today.equals(lastTournamentRunDates.get(tournament.getId()))) {
-                continue;
-            }
+                if (date.equals(lastTournamentRunDates.get(tournament.getId()))) {
+                    continue;
+                }
 
-            java.time.LocalDateTime scheduledDateTime = today.atTime(tournament.getHourOfDay(), tournament.getMinuteOfHour());
-            // Cek rentang waktu 5 menit toleransi lag TPS
-            if (!now.isBefore(scheduledDateTime) && now.isBefore(scheduledDateTime.plusMinutes(5))) {
-                lastTournamentRunDates.put(tournament.getId(), today);
-                startTournament(tournament);
-                return;
+                java.time.LocalDateTime scheduledDateTime = date.atTime(tournament.getHourOfDay(), tournament.getMinuteOfHour());
+                if (!now.isBefore(scheduledDateTime) && now.isBefore(scheduledDateTime.plusMinutes(5))) {
+                    lastTournamentRunDates.put(tournament.getId(), date);
+                    startTournament(tournament);
+                    return;
+                }
             }
         }
     }
@@ -380,6 +402,7 @@ public class TournamentManager implements Listener {
         distributeRewards();
         
         // Reset turnamen aktif
+        lastTournamentEndTime = System.currentTimeMillis();
         activeTournament = null;
         entries.clear();
     }
@@ -406,6 +429,7 @@ public class TournamentManager implements Listener {
         Bukkit.broadcastMessage("§c§l[TURNAMEN] §fTurnamen §b" + activeTournament.getName() + " §fdibatalkan!");
         
         // Reset turnamen aktif
+        lastTournamentEndTime = System.currentTimeMillis();
         activeTournament = null;
         entries.clear();
     }
@@ -416,43 +440,54 @@ public class TournamentManager implements Listener {
      * @param fish Ikan yang ditangkap
      */
     public void recordCatch(Player player, CustomFish fish) {
-        if (activeTournament == null) return;
-        
+        if (activeTournament == null || player == null || fish == null) return;
+
+        // Only register entry if fish actually qualifies for SPECIFIC_SPECIES
+        if (activeTournament.getType() == TournamentType.SPECIFIC_SPECIES) {
+            if (activeTournament.getTargetSpecies() == null
+                    || !activeTournament.getTargetSpecies().contains(fish.getId())) {
+                return;
+            }
+        }
+
         UUID playerId = player.getUniqueId();
         TournamentEntry entry = entries.computeIfAbsent(playerId, id -> new TournamentEntry(player.getName(), id));
-        
-        // Update entry berdasarkan jenis turnamen
+
         switch (activeTournament.getType()) {
             case MOST_FISH:
+            case SPECIFIC_SPECIES:
                 entry.incrementFishCount();
                 break;
-                
+
             case HEAVIEST_FISH:
                 if (fish.getWeight() > entry.getHeaviestFishWeight()) {
                     entry.setHeaviestFish(fish);
                 }
                 break;
-                
+
             case HIGHEST_QUALITY:
                 if (fish.getQuality() > entry.getHighestQualityFishQuality()) {
                     entry.setHighestQualityFish(fish);
                 }
                 break;
-                
+
             case TOTAL_WEIGHT:
                 entry.addToTotalWeight(fish.getWeight());
                 entry.incrementFishCount();
                 break;
-                
-            case SPECIFIC_SPECIES:
-                if (activeTournament.getTargetSpecies().contains(fish.getId())) {
-                    entry.incrementFishCount();
-                }
-                break;
         }
-        
-        // Pesan konfirmasi ke pemain
+
         sendTournamentEntryMessage(player, fish);
+    }
+
+    private boolean hasQualifyingScore(TournamentEntry entry) {
+        if (activeTournament == null || entry == null) return false;
+        return switch (activeTournament.getType()) {
+            case MOST_FISH, SPECIFIC_SPECIES -> entry.getFishCount() > 0;
+            case HEAVIEST_FISH -> entry.getHeaviestFishWeight() > 0.0;
+            case HIGHEST_QUALITY -> entry.getHighestQualityFishQuality() > 0;
+            case TOTAL_WEIGHT -> entry.getTotalWeight() > 0.0;
+        };
     }
     
     /**
@@ -511,71 +546,80 @@ public class TournamentManager implements Listener {
     private void distributeRewards() {
         if (activeTournament == null || entries.isEmpty()) return;
         
-        // Dapatkan leaderboard
-        List<TournamentEntry> leaderboard = getLeaderboard();
-        
+        // Dapatkan leaderboard peserta yang memiliki skor > 0
+        List<TournamentEntry> leaderboard = getLeaderboard().stream()
+                .filter(this::hasQualifyingScore)
+                .toList();
+        if (leaderboard.isEmpty()) return;
+
         // Daftar hadiah dan penerimanya
         StringBuilder rewardSummary = new StringBuilder();
         rewardSummary.append("\n§8§l§m------------------------------§r\n");
         rewardSummary.append("§e§l✦ HADIAH TURNAMEN ✦\n");
-        
+
         // Berikan hadiah berdasarkan posisi
         int position = 1;
         for (TournamentEntry entry : leaderboard) {
             if (position > 3) break; // Hanya berikan hadiah untuk 3 teratas
-            
-            String placeName;
-            switch (position) {
-                case 1: placeName = "first_place"; break;
-                case 2: placeName = "second_place"; break;
-                case 3: placeName = "third_place"; break;
-                default: placeName = "other"; break;
-            }
-            
-            // Dapatkan hadiah untuk posisi ini
+
+            String placeName = switch (position) {
+                case 1 -> "first_place";
+                case 2 -> "second_place";
+                case 3 -> "third_place";
+                default -> "other";
+            };
+
             double money = activeTournament.getRewardMoney(placeName);
             int exp = activeTournament.getRewardExp(placeName);
             List<String> commands = activeTournament.getRewardCommands(placeName);
-            
-            // Pemain tersebut mungkin offline, jadi gunakan Bukkit.getOfflinePlayer
+
             Player player = Bukkit.getPlayer(entry.getPlayerId());
 
-            // Tambahkan uang
             double pendingMoney = 0.0;
-            if (money > 0 && plugin.getEconomyManager().isEconomyEnabled()) {
-                if (player != null) {
-                    plugin.getEconomyManager().depositMoney(player, money);
-                } else if (!plugin.getEconomyManager().depositMoney(Bukkit.getOfflinePlayer(entry.getPlayerId()), money)) {
+            if (money > 0) {
+                boolean deposited = false;
+                if (plugin.getEconomyManager().isEconomyEnabled()) {
+                    if (player != null) {
+                        deposited = plugin.getEconomyManager().depositMoney(player, money);
+                    } else {
+                        deposited = plugin.getEconomyManager().depositMoney(Bukkit.getOfflinePlayer(entry.getPlayerId()), money);
+                    }
+                }
+                if (!deposited) {
                     pendingMoney = money;
                 }
             }
 
-            // Tambahkan ke ringkasan hadiah
-            rewardSummary.append("§6" + position + ". §f" + entry.getPlayerName() +
-                    (money > 0 ? " §7- §a" + plugin.getEconomyManager().formatMoney(money) : "") + "\n");
+            rewardSummary.append("§6").append(position).append(". §f").append(entry.getPlayerName())
+                    .append(money > 0 ? " §7- §a" + plugin.getEconomyManager().formatMoney(money) : "")
+                    .append("\n");
 
-            // Tambahkan exp
-            if (exp > 0 && player != null) {
-                plugin.getSkillManager().addFishingExp(player, exp);
-                if (plugin.getAuraSkillsHook() != null) {
-                    plugin.getAuraSkillsHook().addXp(player, exp);
+            int pendingExp = 0;
+            List<String> pendingCommands = java.util.Collections.emptyList();
+
+            if (player != null) {
+                if (exp > 0) {
+                    plugin.getSkillManager().addFishingExp(player, exp);
+                    if (plugin.getAuraSkillsHook() != null) {
+                        plugin.getAuraSkillsHook().addXp(player, exp);
+                    }
                 }
-            }
-
-            // Jalankan perintah khusus untuk pemain online
-            if (commands != null && !commands.isEmpty() && player != null) {
-                for (String cmd : commands) {
-                    // Ganti placeholder dengan nama pemain
-                    String finalCmd = cmd.replace("%player%", entry.getPlayerName());
-                    Bukkit.dispatchCommand(Bukkit.getConsoleSender(), finalCmd);
+                if (commands != null && !commands.isEmpty()) {
+                    for (String cmd : commands) {
+                        String finalCmd = cmd.replace("%player%", entry.getPlayerName());
+                        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), finalCmd);
+                    }
                 }
+            } else {
+                pendingExp = exp;
+                pendingCommands = commands != null ? commands : java.util.Collections.emptyList();
             }
 
-            // Jika pemain offline, simpan ke antrian hadiah tertunda
-            if (player == null && (exp > 0 || pendingMoney > 0 || (commands != null && !commands.isEmpty()))) {
-                queueOfflineReward(entry.getPlayerId(), entry.getPlayerName(), exp, commands, pendingMoney);
+            // Queue any undelivered rewards (offline player OR failed economy deposit)
+            if (pendingExp > 0 || pendingMoney > 0 || !pendingCommands.isEmpty()) {
+                queueOfflineReward(entry.getPlayerId(), entry.getPlayerName(), pendingExp, pendingCommands, pendingMoney);
             }
-            
+
             position++;
         }
         
@@ -659,77 +703,66 @@ public class TournamentManager implements Listener {
      * Broadcast leaderboard turnamen
      * @param isFinal Apakah ini adalah leaderboard akhir
      */
+    public void sendLeaderboard(org.bukkit.command.CommandSender sender) {
+        if (activeTournament == null || sender == null) return;
+        String message = formatLeaderboardMessage(false);
+        if (message == null) {
+            sender.sendMessage("§e§l[TURNAMEN] §fBelum ada peserta yang tercatat.");
+            return;
+        }
+        sender.sendMessage(message);
+    }
+
+    private String formatLeaderboardMessage(boolean isFinal) {
+        if (activeTournament == null) return null;
+        List<TournamentEntry> leaderboard = getLeaderboard();
+        if (leaderboard.isEmpty()) return null;
+
+        String headerTitle = isFinal ? "§e§l✦ HASIL AKHIR TURNAMEN ✦" : "§e§l✦ PERINGKAT SEMENTARA ✦";
+        StringBuilder message = new StringBuilder();
+        message.append("\n§8§l§m------------------------------§r\n")
+                .append(headerTitle).append("\n")
+                .append("§f").append(activeTournament.getName()).append(" - §b")
+                .append(formatTournamentType(activeTournament.getType())).append("\n");
+
+        int position = 1;
+        for (TournamentEntry entry : leaderboard) {
+            if (position > 10) break;
+            String rankPrefix = switch (position) {
+                case 1 -> "§e§l1. ";
+                case 2 -> "§7§l2. ";
+                case 3 -> "§6§l3. ";
+                default -> "§f" + position + ". ";
+            };
+
+            String entryDetails = switch (activeTournament.getType()) {
+                case MOST_FISH, SPECIFIC_SPECIES -> "§b" + entry.getFishCount() + " ikan";
+                case HEAVIEST_FISH -> "§b" + String.format("%.2f", entry.getHeaviestFishWeight()) + " kg §7(" + entry.getHeaviestFishName() + ")";
+                case HIGHEST_QUALITY -> "§bKualitas " + entry.getHighestQualityFishQuality() + " §7(" + entry.getHighestQualityFishName() + ")";
+                case TOTAL_WEIGHT -> "§b" + String.format("%.2f", entry.getTotalWeight()) + " kg §7(" + entry.getFishCount() + " ikan)";
+            };
+
+            message.append(rankPrefix).append("§f").append(entry.getPlayerName()).append(" §7- ").append(entryDetails).append("\n");
+            position++;
+        }
+
+        if (!isFinal) {
+            long timeRemaining = Math.max(0, (activeTournament.getEndTime() - System.currentTimeMillis()) / 1000);
+            message.append("§fWaktu tersisa: §b").append(TimeUtils.formatTime((int) timeRemaining)).append("\n");
+        }
+        message.append("§8§l§m------------------------------§r");
+        return message.toString();
+    }
+
     public void broadcastLeaderboard(boolean isFinal) {
         if (activeTournament == null) return;
-        
-        List<TournamentEntry> leaderboard = getLeaderboard();
-        if (leaderboard.isEmpty()) {
+        String message = formatLeaderboardMessage(isFinal);
+        if (message == null) {
             if (isFinal) {
                 Bukkit.broadcastMessage("§e§l[TURNAMEN SELESAI] §fTidak ada peserta yang berpartisipasi dalam turnamen.");
             }
             return;
         }
-        
-        // Headline untuk leaderboard
-        String headerTitle = isFinal ? "§e§l✦ HASIL AKHIR TURNAMEN ✦" : "§e§l✦ PERINGKAT SEMENTARA ✦";
-        String message = "\n§8§l§m------------------------------§r\n" +
-                headerTitle + "\n" +
-                "§f" + activeTournament.getName() + " - §b" + formatTournamentType(activeTournament.getType()) + "\n";
-        
-        // Tambahkan entries dari leaderboard
-        int position = 1;
-        for (TournamentEntry entry : leaderboard) {
-            if (position > 10) break; // Hanya tampilkan 10 teratas
-            
-            String rankPrefix;
-            if (position == 1) {
-                rankPrefix = "§e§l1. ";
-            } else if (position == 2) {
-                rankPrefix = "§7§l2. ";
-            } else if (position == 3) {
-                rankPrefix = "§6§l3. ";
-            } else {
-                rankPrefix = "§f" + position + ". ";
-            }
-            
-            // Format entry berdasarkan jenis turnamen
-            String entryDetails;
-            switch (activeTournament.getType()) {
-                case MOST_FISH:
-                case SPECIFIC_SPECIES:
-                    entryDetails = "§b" + entry.getFishCount() + " ikan";
-                    break;
-                    
-                case HEAVIEST_FISH:
-                    entryDetails = "§b" + String.format("%.2f", entry.getHeaviestFishWeight()) + " kg §7(" + entry.getHeaviestFishName() + ")";
-                    break;
-                    
-                case HIGHEST_QUALITY:
-                    entryDetails = "§bKualitas " + entry.getHighestQualityFishQuality() + " §7(" + entry.getHighestQualityFishName() + ")";
-                    break;
-                    
-                case TOTAL_WEIGHT:
-                    entryDetails = "§b" + String.format("%.2f", entry.getTotalWeight()) + " kg §7(" + entry.getFishCount() + " ikan)";
-                    break;
-                    
-                default:
-                    entryDetails = "";
-                    break;
-            }
-            
-            message += rankPrefix + "§f" + entry.getPlayerName() + " §7- " + entryDetails + "\n";
-            position++;
-        }
-        
-        // Tampilkan waktu tersisa jika bukan leaderboard akhir
-        if (!isFinal) {
-            long timeRemaining = (activeTournament.getEndTime() - System.currentTimeMillis()) / 1000; // dalam detik
-            message += "§fWaktu tersisa: §b" + TimeUtils.formatTime((int)timeRemaining) + "\n";
-        }
-        
-        message += "§8§l§m------------------------------§r";
-        
-        // Broadcast leaderboard
         Bukkit.broadcastMessage(message);
         
         // Play sound untuk semua pemain

@@ -41,6 +41,7 @@ public class FishingEventManager {
     private int maxEventCooldownMinutes = 120; // Maximum time between events
     private int eventDurationMinutes = 30; // How long events last
     private double eventChancePercent = 10; // Chance for an event to occur when checked
+    private long nextEventEligibleTime = 0L; // Randomized cooldown target from endEvent()
     
     // Valid biomes for events
     private final List<Biome> validBiomes = new ArrayList<>();
@@ -63,14 +64,17 @@ public class FishingEventManager {
      * Load event configuration from config file
      */
     private void loadConfiguration() {
-        // Load from config
-        minEventCooldownMinutes = plugin.getConfig().getInt("events.min_cooldown_minutes", 30);
-        maxEventCooldownMinutes = plugin.getConfig().getInt("events.max_cooldown_minutes", 120);
-        eventDurationMinutes = plugin.getConfig().getInt("events.duration_minutes", 30);
-        eventChancePercent = plugin.getConfig().getDouble("events.chance_percent", 10.0);
-        
-        // Load valid biomes from config or use defaults
-        List<String> biomeNames = plugin.getConfig().getStringList("events.valid_biomes");
+        org.bukkit.configuration.file.FileConfiguration eventsCfg =
+                plugin.getConfigManager() != null && plugin.getConfigManager().getEventsConfig() != null
+                        ? plugin.getConfigManager().getEventsConfig()
+                        : plugin.getConfig();
+
+        minEventCooldownMinutes = Math.max(1, eventsCfg.getInt("events.min_cooldown_minutes", 30));
+        maxEventCooldownMinutes = Math.max(minEventCooldownMinutes, eventsCfg.getInt("events.max_cooldown_minutes", 120));
+        eventDurationMinutes = Math.max(1, eventsCfg.getInt("events.duration_minutes", 30));
+        eventChancePercent = Math.max(0.0, Math.min(100.0, eventsCfg.getDouble("events.chance_percent", 10.0)));
+
+        List<String> biomeNames = eventsCfg.getStringList("events.valid_biomes");
         if (biomeNames.isEmpty()) {
             // Default water biomes if not configured
             biomeNames = Arrays.asList(
@@ -142,19 +146,21 @@ public class FishingEventManager {
             public void run() {
                 // Only check for new events if no event is currently active
                 if (!eventActive) {
-                    // Check if enough time has passed since the last event
                     long currentTime = System.currentTimeMillis();
-                    long minCooldown = minEventCooldownMinutes * 60 * 1000; // Convert to ms
-                    
-                    if (lastEventTime == 0 || (currentTime - lastEventTime) >= minCooldown) {
-                        // Roll the dice to see if an event should start
-                        if (random.nextDouble() * 100 < eventChancePercent) {
+                    long minCooldownMs = minEventCooldownMinutes * 60L * 1000L;
+                    long maxCooldownMs = maxEventCooldownMinutes * 60L * 1000L;
+                    long elapsed = currentTime - lastEventTime;
+
+                    if (lastEventTime == 0 || (elapsed >= minCooldownMs && currentTime >= nextEventEligibleTime)) {
+                        // Force start once max cooldown is exceeded; otherwise roll chance
+                        if ((lastEventTime > 0 && elapsed >= maxCooldownMs)
+                                || (random.nextDouble() * 100.0 < eventChancePercent)) {
                             startRandomEvent();
                         }
                     }
                 }
             }
-        }.runTaskTimer(plugin, 20 * 60, 20 * 60 * 5); // Initial 1 minute delay, then every 5 minutes
+        }.runTaskTimer(plugin, 20L * 60L, 20L * 60L * 5L); // Initial 1 minute delay, then every 5 minutes
     }
     
     /**
@@ -193,7 +199,7 @@ public class FishingEventManager {
         eventActive = true;
         activeEventType = eventType;
         eventStartTime = System.currentTimeMillis();
-        eventEndTime = eventStartTime + (eventDurationMinutes * 60 * 1000);
+        eventEndTime = eventStartTime + (eventDurationMinutes * 60L * 1000L);
         winnerUUID = null;
         winnerName = null;
         caughtFishName = null;
@@ -217,7 +223,7 @@ public class FishingEventManager {
             public void run() {
                 endEvent(false);
             }
-        }.runTaskLater(plugin, 20 * 60 * eventDurationMinutes);
+        }.runTaskLater(plugin, 20L * 60L * eventDurationMinutes);
         
         plugin.getLogger().info("Started fishing event: " + eventType.name());
     }
@@ -256,9 +262,10 @@ public class FishingEventManager {
         
         broadcastEventMessage(endTitle, endMessage);
         
-        // Schedule next event check with random cooldown
-        int nextCheckMinutes = minEventCooldownMinutes + 
-                random.nextInt(maxEventCooldownMinutes - minEventCooldownMinutes + 1);
+        // Schedule next event check with random cooldown bounded by [min, max]
+        int bound = Math.max(1, maxEventCooldownMinutes - minEventCooldownMinutes + 1);
+        int nextCheckMinutes = minEventCooldownMinutes + random.nextInt(bound);
+        nextEventEligibleTime = lastEventTime + (nextCheckMinutes * 60L * 1000L);
         
         // Announce when the next event might occur
         Bukkit.getServer().broadcastMessage("§7Event memancing selanjutnya dalam waktu §e" + 

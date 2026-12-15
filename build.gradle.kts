@@ -27,14 +27,7 @@ repositories {
     maven("https://repo.oraxen.com/releases")
 }
 
-val java25SourceSet = sourceSets.create("java25") {
-    java {
-        srcDir("src/main/java25")
-    }
-}
-
 dependencies {
-    // Java 21 baseline compilation (Minecraft 1.21.x+)
     compileOnly("io.papermc.paper:paper-api:1.21.4-R0.1-SNAPSHOT")
     compileOnly("com.github.MilkBowl:VaultAPI:1.7") {
         isTransitive = false
@@ -51,10 +44,6 @@ dependencies {
     }
     compileOnly("dev.aurelium:auraskills-api-bukkit:2.2.4")
 
-    // Java 25 source set dependencies (Paper 26.2+ baseline)
-    "java25CompileOnly"("io.papermc.paper:paper-api:26.2.build.134-stable")
-    "java25CompileOnly"(sourceSets["main"].output)
-
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.github.seeseemelk:MockBukkit-v1.21:3.133.2")
 }
@@ -67,26 +56,17 @@ java {
 
 tasks.named<JavaCompile>("compileJava") {
     options.encoding = "UTF-8"
-    options.release.set(21)
-}
-
-tasks.named<JavaCompile>("compileJava25Java") {
-    options.encoding = "UTF-8"
     options.release.set(25)
 }
 
 tasks.jar {
     manifest {
         attributes(
-            "Multi-Release" to "true",
             "Specification-Title" to "NusaFishing",
             "Specification-Version" to project.version,
             "Implementation-Title" to "NusaFishing",
             "Implementation-Version" to project.version
         )
-    }
-    from(sourceSets["java25"].output) {
-        into("META-INF/versions/25")
     }
 }
 

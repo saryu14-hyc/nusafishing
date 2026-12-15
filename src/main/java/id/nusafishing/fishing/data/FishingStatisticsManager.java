@@ -28,10 +28,10 @@ public class FishingStatisticsManager {
     private final Map<UUID, Double> largestFishWeightCache = new ConcurrentHashMap<>();
     private final Map<UUID, String> largestFishNameCache = new ConcurrentHashMap<>();
     
-    // Data tersortir untuk leaderboard
-    private Map<UUID, Integer> sortedFishCaught = new HashMap<>();
-    private Map<UUID, Double> sortedLargestFish = new HashMap<>();
-    private long lastLeaderboardUpdate = 0;
+    // Data tersortir untuk leaderboard (volatile snapshots for thread-safe reads)
+    private volatile Map<UUID, Integer> sortedFishCaught = Collections.emptyMap();
+    private volatile Map<UUID, Double> sortedLargestFish = Collections.emptyMap();
+    private volatile long lastLeaderboardUpdate = 0;
     private static final long LEADERBOARD_UPDATE_INTERVAL = 5 * 60 * 1000; // 5 menit
     
     public FishingStatisticsManager(NusaFishing plugin) {
@@ -84,72 +84,57 @@ public class FishingStatisticsManager {
     /**
      * Update leaderboard jika data sudah kadaluarsa
      */
-    private void updateLeaderboards() {
+    private synchronized void updateLeaderboards() {
         long now = System.currentTimeMillis();
         
         if (now - lastLeaderboardUpdate > LEADERBOARD_UPDATE_INTERVAL) {
-            // Sortir berdasarkan jumlah ikan
-            sortedFishCaught = fishCaughtCache.entrySet().stream()
+            sortedFishCaught = Collections.unmodifiableMap(fishCaughtCache.entrySet().stream()
                     .sorted(Map.Entry.<UUID, Integer>comparingByValue().reversed())
                     .collect(Collectors.toMap(
                             Map.Entry::getKey,
                             Map.Entry::getValue,
                             (e1, e2) -> e1,
                             LinkedHashMap::new
-                    ));
+                    )));
             
-            // Sortir berdasarkan berat ikan terbesar
-            sortedLargestFish = largestFishWeightCache.entrySet().stream()
+            sortedLargestFish = Collections.unmodifiableMap(largestFishWeightCache.entrySet().stream()
                     .sorted(Map.Entry.<UUID, Double>comparingByValue().reversed())
                     .collect(Collectors.toMap(
                             Map.Entry::getKey,
                             Map.Entry::getValue,
                             (e1, e2) -> e1,
                             LinkedHashMap::new
-                    ));
+                    )));
             
             lastLeaderboardUpdate = now;
         }
     }
-    
+
     /**
      * Catat ikan yang tertangkap oleh pemain
      * @param playerId UUID pemain
      * @param fish Ikan yang tertangkap
      */
-    public void recordFishCaught(UUID playerId, CustomFish fish) {
-        // Tambah total ikan
-        int currentCount = fishCaughtCache.getOrDefault(playerId, 0);
-        fishCaughtCache.put(playerId, currentCount + 1);
-        
-        // Cek ikan mythic
+    public synchronized void recordFishCaught(UUID playerId, CustomFish fish) {
+        if (playerId == null || fish == null) return;
+        fishCaughtCache.put(playerId, fishCaughtCache.getOrDefault(playerId, 0) + 1);
+
         if (fish.getActualTier() == CustomFish.FishTier.MYTHIC) {
-            int mythicCount = mythicFishCache.getOrDefault(playerId, 0);
-            mythicFishCache.put(playerId, mythicCount + 1);
+            mythicFishCache.put(playerId, mythicFishCache.getOrDefault(playerId, 0) + 1);
+        } else if (fish.getActualTier() == CustomFish.FishTier.LEGENDARY) {
+            legendaryFishCache.put(playerId, legendaryFishCache.getOrDefault(playerId, 0) + 1);
         }
 
-        // Cek ikan legendary atau mythic
-        if (fish.getActualTier() == CustomFish.FishTier.LEGENDARY || fish.getActualTier() == CustomFish.FishTier.MYTHIC) {
-            int legendaryCount = legendaryFishCache.getOrDefault(playerId, 0);
-            legendaryFishCache.put(playerId, legendaryCount + 1);
+        if (fish.getId() != null && fish.getId().startsWith("event_")) {
+            eventFishCache.put(playerId, eventFishCache.getOrDefault(playerId, 0) + 1);
         }
-        
-        // Cek ikan event
-        if (fish.getId().startsWith("event_")) {
-            int eventCount = eventFishCache.getOrDefault(playerId, 0);
-            eventFishCache.put(playerId, eventCount + 1);
-        }
-        
-        // Cek ikan terbesar
+
         double fishWeight = fish.getWeight();
         double currentLargest = largestFishWeightCache.getOrDefault(playerId, 0.0);
-        
         if (fishWeight > currentLargest) {
             largestFishWeightCache.put(playerId, fishWeight);
             largestFishNameCache.put(playerId, fish.getName());
         }
-        
-        // Stats cached in memory, periodically saved to disk
     }
     
     /**

@@ -15,6 +15,7 @@ public final class CustomModelDataHelper {
     private static Method GET_COMPONENT_METHOD;
     private static Method SET_COMPONENT_METHOD;
     private static Method SET_FLOATS_METHOD;
+    private static Method GET_FLOATS_METHOD;
 
     static {
         boolean componentApiAvailable = false;
@@ -24,6 +25,7 @@ public final class CustomModelDataHelper {
             GET_COMPONENT_METHOD = metaClass.getMethod("getCustomModelDataComponent");
             SET_COMPONENT_METHOD = metaClass.getMethod("setCustomModelDataComponent", componentClass);
             SET_FLOATS_METHOD = componentClass.getMethod("setFloats", List.class);
+            GET_FLOATS_METHOD = componentClass.getMethod("getFloats");
             componentApiAvailable = true;
         } catch (Throwable ignored) {
             componentApiAvailable = false;
@@ -85,8 +87,7 @@ public final class CustomModelDataHelper {
             try {
                 Object component = GET_COMPONENT_METHOD.invoke(meta);
                 if (component != null) {
-                    Method getFloats = component.getClass().getMethod("getFloats");
-                    List<?> list = (List<?>) getFloats.invoke(component);
+                    List<?> list = (List<?>) GET_FLOATS_METHOD.invoke(component);
                     if (list != null && !list.isEmpty()) {
                         return true;
                     }
@@ -117,8 +118,7 @@ public final class CustomModelDataHelper {
             try {
                 Object component = GET_COMPONENT_METHOD.invoke(meta);
                 if (component != null) {
-                    Method getFloats = component.getClass().getMethod("getFloats");
-                    List<?> list = (List<?>) getFloats.invoke(component);
+                    List<?> list = (List<?>) GET_FLOATS_METHOD.invoke(component);
                     if (list != null && !list.isEmpty()) {
                         Object first = list.get(0);
                         if (first instanceof Number num) {

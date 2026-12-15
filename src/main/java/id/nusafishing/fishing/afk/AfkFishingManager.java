@@ -127,11 +127,20 @@ public class AfkFishingManager implements Listener {
         }
     }
 
+    private ItemStack resolveHeldRod(Player player) {
+        ItemStack main = player.getInventory().getItemInMainHand();
+        if (main != null && main.getType() == Material.FISHING_ROD) return main;
+        ItemStack off = player.getInventory().getItemInOffHand();
+        if (off != null && off.getType() == Material.FISHING_ROD) return off;
+        return null;
+    }
+
     /**
      * Start the automated reel-in process when a fish bites in AFK mode.
      */
     public void handleAfkBite(Player player, CustomFish fish, ItemStack rodItem, FishingRod customRod) {
         UUID uuid = player.getUniqueId();
+        String expectedRodId = customRod != null ? customRod.getId() : null;
 
         // Cancel previous tasks if running
         BukkitTask prevReel = activeAutoReelTasks.remove(uuid);
@@ -167,19 +176,30 @@ public class AfkFishingManager implements Listener {
                     return;
                 }
 
-                // Verify rod still in hand
-                ItemStack currentHand = player.getInventory().getItemInMainHand();
-                if (currentHand.getType() != Material.FISHING_ROD) {
+                // Verify rod still in either hand and not swapped to bypass durability
+                ItemStack currentHand = resolveHeldRod(player);
+                if (currentHand == null) {
                     disableAfk(player, "Kamu melepaskan pancingan! Auto-fishing dihentikan.");
                     cancel();
                     activeAutoReelTasks.remove(uuid);
                     return;
                 }
+                if (expectedRodId != null) {
+                    FishingRod heldCustom = plugin.getFishingListener() != null
+                            ? plugin.getFishingListener().getCustomFishingRod(currentHand)
+                            : null;
+                    if (heldCustom == null || !expectedRodId.equals(heldCustom.getId())) {
+                        disableAfk(player, "Kamu mengganti pancingan saat menarik ikan! Auto-fishing dihentikan.");
+                        cancel();
+                        activeAutoReelTasks.remove(uuid);
+                        return;
+                    }
+                }
 
                 if (secondsLeft <= 0) {
                     cancel();
                     activeAutoReelTasks.remove(uuid);
-                    completeAfkCatch(player, fish, rodItem, customRod);
+                    completeAfkCatch(player, fish, currentHand, customRod);
                     return;
                 }
 
@@ -199,8 +219,22 @@ public class AfkFishingManager implements Listener {
             return;
         }
 
-        // Add fish to inventory or drop naturally if full
+        ItemStack currentRod = resolveHeldRod(player);
+        FishingRod activeCustomRod = (plugin.getFishingListener() != null && currentRod != null)
+            ? plugin.getFishingListener().getCustomFishingRod(currentRod)
+            : customRod;
+
+        // Abort if player swapped away from the custom rod used at bite time
+        if (customRod != null && (activeCustomRod == null || !customRod.getId().equals(activeCustomRod.getId()))) {
+            disableAfk(player, "Pancingan berubah saat menarik ikan! Auto-fishing dihentikan.");
+            return;
+        }
+
+        boolean doubleCatch = plugin.getFishingManager().shouldTriggerDoubleCatch(activeCustomRod);
         ItemStack fishItem = fish.createItemStack();
+        if (doubleCatch) {
+            fishItem.setAmount(2);
+        }
         Map<Integer, ItemStack> leftover = player.getInventory().addItem(fishItem);
         if (!leftover.isEmpty()) {
             for (ItemStack drop : leftover.values()) {
@@ -210,7 +244,10 @@ public class AfkFishingManager implements Listener {
         }
 
         player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.0f);
-        player.sendTitle("§a§l[AFK Catch]", "§fMendapatkan §b" + fish.getName() + " §7(" + fish.getFormattedWeight() + ")", 5, 40, 10);
+        player.sendTitle(
+                doubleCatch ? "§6§l[AFK DOUBLE CATCH]" : "§a§l[AFK Catch]",
+                "§fMendapatkan §b" + (doubleCatch ? "2x " : "") + fish.getName() + " §7(" + fish.getFormattedWeight() + ")",
+                5, 40, 10);
 
         // Record statistics
         plugin.getStatisticsManager().recordFishCaught(uuid, fish);
@@ -232,14 +269,6 @@ public class AfkFishingManager implements Listener {
         // Add AuraSkills XP
         plugin.getAuraSkillsHook().addFishingXp(player, fish);
 
-        ItemStack currentRod = player.getInventory().getItemInMainHand();
-        if (currentRod.getType() != Material.FISHING_ROD) {
-            currentRod = player.getInventory().getItemInOffHand();
-        }
-        FishingRod activeCustomRod = (plugin.getFishingListener() != null && currentRod.getType() == Material.FISHING_ROD)
-            ? plugin.getFishingListener().getCustomFishingRod(currentRod)
-            : customRod;
-
         // Consume stamina
         plugin.getStaminaManager().consumeStaminaForFish(player, fish, activeCustomRod);
 
@@ -249,7 +278,7 @@ public class AfkFishingManager implements Listener {
         }
 
         // Remove any lingering hooks
-        removeHook(player);
+        FishingListener.removePlayerFishingHook(player);
 
         // Schedule auto-recast if player remains in AFK mode
         scheduleAutoRecast(player, currentRod, activeCustomRod);
@@ -271,9 +300,9 @@ public class AfkFishingManager implements Listener {
                 activeRecastTasks.remove(uuid);
                 if (!player.isOnline() || !isAfk(uuid)) return;
 
-                ItemStack currentRod = player.getInventory().getItemInMainHand();
-                if (currentRod.getType() != Material.FISHING_ROD) {
-                    disableAfk(player, "Pancingan tidak dipegang di tangan utama. Auto-fishing berhenti.");
+                ItemStack currentRod = resolveHeldRod(player);
+                if (currentRod == null) {
+                    disableAfk(player, "Pancingan tidak dipegang. Auto-fishing berhenti.");
                     return;
                 }
 
@@ -288,10 +317,10 @@ public class AfkFishingManager implements Listener {
                     return;
                 }
 
-                // Check durability
+                // Check durability (must cover cast durability loss)
                 if (currentCustomRod != null) {
                     int dur = FishingListener.getRodDurability(currentRod);
-                    if (dur <= 0) {
+                    if (dur < FishingListener.DURABILITY_LOSS_ON_CAST) {
                         disableAfk(player, "Pancingan kamu rusak! Auto-fishing dihentikan.");
                         return;
                     }
@@ -333,6 +362,9 @@ public class AfkFishingManager implements Listener {
                         if (currentCustomRod != null) {
                             FishingListener.reduceDurability(player, currentRod, FishingListener.DURABILITY_LOSS_ON_CAST);
                         }
+                        if (plugin.getFishingListener() != null) {
+                            plugin.getFishingListener().recordCastTime(uuid);
+                        }
 
                         player.playSound(player.getLocation(), Sound.ENTITY_FISHING_BOBBER_THROW, 1.0f, 1.0f);
                         String baitInfo = (bait != null) ? " §7(Umpan: " + bait.getName() + "§7)" : "";
@@ -345,16 +377,6 @@ public class AfkFishingManager implements Listener {
         }.runTaskLater(plugin, recastDelayTicks);
 
         activeRecastTasks.put(uuid, recastTask);
-    }
-
-    private void removeHook(Player player) {
-        if (player == null) return;
-        try {
-            FishHook hook = player.getFishHook();
-            if (hook != null && hook.isValid()) {
-                hook.remove();
-            }
-        } catch (Throwable ignored) {}
     }
 
     public void cleanup() {

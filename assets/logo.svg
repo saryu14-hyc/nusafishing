@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Soft matte pastel background -->
+  <rect width="512" height="512" rx="112" fill="#F5F1E8"/>
+
+  <!-- Soft matte pastel circle -->
+  <circle cx="256" cy="256" r="184" fill="#E3F1F0"/>
+
+  <!-- Tail fin (matte pastel coral) -->
+  <path d="M 156 256 L 90 190 C 82 182 74 188 76 198 L 96 256 L 76 314 C 74 324 82 330 90 322 Z" fill="#F0A599"/>
+
+  <!-- Dorsal fin (matte pastel peach) -->
+  <path d="M 218 188 C 248 144 304 146 322 188 Z" fill="#F5C0A7"/>
+
+  <!-- Ventral fin (matte pastel coral) -->
+  <path d="M 232 326 C 248 360 288 360 300 326 Z" fill="#F0A599"/>
+
+  <!-- Main fish body (solid flat matte pastel teal, no highlights or reflections) -->
+  <path d="M 142 256 C 176 184 268 164 348 192 C 392 208 424 234 434 256 C 424 278 392 304 348 320 C 268 348 176 328 142 256 Z" fill="#85C4C1"/>
+
+  <!-- Simple matte gill curve -->
+  <path d="M 332 216 C 314 238 314 274 332 296" fill="none" stroke="#6BA9A6" stroke-width="10" stroke-linecap="round"/>
+
+  <!-- Pectoral fin (matte pastel peach) -->
+  <path d="M 284 264 C 260 278 250 302 262 312 C 276 322 304 302 310 276 Z" fill="#F5C0A7"/>
+
+  <!-- Simple flat matte eye (solid dot, no glint) -->
+  <circle cx="374" cy="242" r="14" fill="#3C525C"/>
+</svg>

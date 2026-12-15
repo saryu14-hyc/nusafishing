@@ -75,7 +75,10 @@ public class AuraSkillsHook {
             double weightFactor = Math.min(3.0, 1.0 + Math.log10(Math.max(1.0, fish.getWeight())));
             
             double totalXp = (baseXp + (weightFactor * qualityFactor * 2.0)) * tierMultiplier;
-            
+            if (!Double.isFinite(totalXp) || totalXp <= 0.0) {
+                return;
+            }
+
             user.addSkillXp(Skills.FISHING, totalXp);
         } catch (Throwable t) {
             plugin.getLogger().warning("Gagal menambahkan XP AuraSkills: " + t.getMessage());
