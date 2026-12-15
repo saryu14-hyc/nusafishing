@@ -8,7 +8,7 @@
 
 ![Java](https://img.shields.io/badge/Java-25-ED8B00?style=for-the-badge&logo=openjdk&logoColor=white)
 ![Paper](https://img.shields.io/badge/Platform-Paper%20%2F%20Purpur%201.21.4%2B%20%7C%2026.2%2B-1E88E5?style=for-the-badge&logo=minecraft&logoColor=white)
-![Version](https://img.shields.io/badge/Version-1.5%2BSNAPSHOT-00C853?style=for-the-badge)
+![Version](https://img.shields.io/badge/Version-1.6-00C853?style=for-the-badge)
 ![License](https://img.shields.io/badge/License-GNU%20GPL%20v2-blue?style=for-the-badge)
 
 **English** • [Bahasa Indonesia](README_ID.md) • [简体中文](README_CN.md)

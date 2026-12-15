@@ -15,7 +15,7 @@ fun getGitCommitHash(): String {
 }
 
 val gitCommit = getGitCommitHash()
-version = "1.5+SNAPSHOT+$gitCommit"
+version = "1.6+$gitCommit"
 
 repositories {
     mavenCentral()
