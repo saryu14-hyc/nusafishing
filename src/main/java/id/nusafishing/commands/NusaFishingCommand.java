@@ -53,7 +53,6 @@ public class NusaFishingCommand implements CommandExecutor, TabCompleter {
     private final FishingManager fishingManager;
     
     // Keys for persistent data
-    private static final String ROD_ID_KEY = "nusafishing.rod_id";
     private static final String ROD_DURABILITY_KEY = "nusafishing.durability";
     private static final String BAIT_ID_KEY = "nusafishing.bait_id";
     
@@ -763,19 +762,8 @@ public class NusaFishingCommand implements CommandExecutor, TabCompleter {
         }
 
         // Get rod info from persistent data or model data fallback
-        PersistentDataContainer container = meta.getPersistentDataContainer();
-        NamespacedKey cleanRodIdKey = NamespacedKey.fromString("nusafishing:rod_id");
-        NamespacedKey legacyRodIdKey = new NamespacedKey(plugin, ROD_ID_KEY);
-        NamespacedKey dottedRodIdKey = NamespacedKey.fromString("nusafishing:nusafishing.rod_id");
-
-        String rodId = null;
-        if (cleanRodIdKey != null && container.has(cleanRodIdKey, PersistentDataType.STRING)) {
-            rodId = container.get(cleanRodIdKey, PersistentDataType.STRING);
-        } else if (container.has(legacyRodIdKey, PersistentDataType.STRING)) {
-            rodId = container.get(legacyRodIdKey, PersistentDataType.STRING);
-        } else if (dottedRodIdKey != null && container.has(dottedRodIdKey, PersistentDataType.STRING)) {
-            rodId = container.get(dottedRodIdKey, PersistentDataType.STRING);
-        } else if (meta.hasCustomModelData()) {
+        String rodId = FishingListener.readRodId(meta);
+        if (rodId == null && meta.hasCustomModelData()) {
             FishingRod rodByModel = plugin.getFishingManager().getFishingRodByModelData(meta.getCustomModelData());
             if (rodByModel != null) {
                 rodId = rodByModel.getId();

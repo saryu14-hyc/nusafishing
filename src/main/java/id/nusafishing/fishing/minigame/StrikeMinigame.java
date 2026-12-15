@@ -2,7 +2,6 @@ package id.nusafishing.fishing.minigame;
 
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Random;
 import java.util.UUID;
 
 import org.bukkit.Sound;
@@ -10,16 +9,12 @@ import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.scheduler.BukkitTask;
-import net.md_5.bungee.api.ChatMessageType;
-import net.md_5.bungee.api.chat.TextComponent;
 
 import id.nusafishing.NusaFishing;
 import id.nusafishing.fishing.FishingListener;
 import id.nusafishing.fishing.model.CustomFish;
 import id.nusafishing.fishing.model.FishingRod;
-import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.meta.ItemMeta;
-import org.bukkit.persistence.PersistentDataType;
 
 public class StrikeMinigame {
     private final NusaFishing plugin;
@@ -32,11 +27,6 @@ public class StrikeMinigame {
     private final Map<UUID, Integer> requiredClicks;
     private final Map<UUID, Integer> currentClicks;
     
-    private final Random random = new Random();
-    
-    // Constants for minigame
-    private static final int MIN_REQUIRED_CLICKS = 8;
-    private static final int MAX_REQUIRED_CLICKS = 15;
     private static final int MAX_TIME_SECONDS = 10;
     
     public StrikeMinigame(NusaFishing plugin) {
@@ -182,8 +172,8 @@ public class StrikeMinigame {
         player.removeMetadata("NF_InMinigame", plugin);
         
         // Remove any active fishing hooks from the player to force re-casting
-        removePlayerFishingHook(player);
-        
+        FishingListener.removePlayerFishingHook(player);
+
         if (success && fish != null) {
             // Award the fish to player
             Map<Integer, ItemStack> leftover = player.getInventory().addItem(fish.createItemStack());
@@ -226,18 +216,9 @@ public class StrikeMinigame {
             FishingRod customRod = null;
             if (fishingRod != null) {
                 ItemMeta meta = fishingRod.getItemMeta();
-                if (meta != null) {
-                    NamespacedKey cleanRodKey = NamespacedKey.fromString("nusafishing:rod_id");
-                    NamespacedKey dottedRodKey = NamespacedKey.fromString("nusafishing:nusafishing.rod_id");
-                    String rodId = null;
-                    if (cleanRodKey != null && meta.getPersistentDataContainer().has(cleanRodKey, PersistentDataType.STRING)) {
-                        rodId = meta.getPersistentDataContainer().get(cleanRodKey, PersistentDataType.STRING);
-                    } else if (dottedRodKey != null && meta.getPersistentDataContainer().has(dottedRodKey, PersistentDataType.STRING)) {
-                        rodId = meta.getPersistentDataContainer().get(dottedRodKey, PersistentDataType.STRING);
-                    }
-                    if (rodId != null) {
-                        customRod = plugin.getFishingManager().getRodById(rodId);
-                    }
+                String rodId = meta != null ? FishingListener.readRodId(meta) : null;
+                if (rodId != null) {
+                    customRod = plugin.getFishingManager().getRodById(rodId);
                 }
                 if (durabilityLoss != null) {
                     FishingListener.reduceDurability(player, fishingRod, durabilityLoss);
@@ -259,27 +240,6 @@ public class StrikeMinigame {
     }
     
     /**
-     * Remove all fishing hooks from the player
-     * @param player The player to remove hooks from
-     */
-    private void removePlayerFishingHook(Player player) {
-        if (player == null) return;
-        try {
-            org.bukkit.entity.FishHook hook = player.getFishHook();
-            if (hook != null && hook.isValid()) {
-                hook.remove();
-                return;
-            }
-        } catch (Throwable ignored) {
-        }
-        // Check all entities in the world for fishing hooks belonging to this player
-        player.getWorld().getEntitiesByClass(org.bukkit.entity.FishHook.class).stream()
-            .filter(hook -> hook.getShooter() instanceof Player)
-            .filter(hook -> ((Player) hook.getShooter()).getUniqueId().equals(player.getUniqueId()))
-            .forEach(org.bukkit.entity.Entity::remove);
-    }
-    
-    /**
      * End the minigame when player aborts by opening inventory
      * @param player The player who opened inventory
      */
@@ -290,9 +250,6 @@ public class StrikeMinigame {
         // Send specific failure message about opening inventory
         player.playSound(player.getLocation(), Sound.ENTITY_SALMON_FLOP, 1.0f, 0.5f);
         player.sendTitle("§c§lGagal!", "§fIkan lolos karena kamu membuka inventory!", 10, 70, 20);
-        
-        // Remove fishing hook
-        removePlayerFishingHook(player);
     }
     
     /**
@@ -333,13 +290,6 @@ public class StrikeMinigame {
     }
     
     /**
-     * Helper method to send action bar message
-     */
-    private void sendActionBarMessage(Player player, String message) {
-        player.spigot().sendMessage(ChatMessageType.ACTION_BAR, TextComponent.fromLegacyText(message));
-    }
-    
-    /**
      * Cancel active game for player
      */
     private void cancelActiveGame(Player player) {
@@ -373,15 +323,5 @@ public class StrikeMinigame {
         
         // Also make sure to remove player's minigame metadata
         player.removeMetadata("NF_InMinigame", plugin);
-    }
-    
-    /**
-     * Handle player right click actions (not used in current minigame implementation)
-     * This is just a placeholder to prevent errors
-     */
-    public boolean handleStrike(Player player) {
-        // The current minigame only uses left-clicks
-        // This method is here just to satisfy references from FishingListener
-        return false;
     }
 }

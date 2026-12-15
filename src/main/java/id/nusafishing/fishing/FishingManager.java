@@ -294,15 +294,7 @@ public class FishingManager {
         
         // Factor in bait quality
         if (bait == null) {
-            ItemStack offHandItem = player.getInventory().getItemInOffHand();
-            bait = getBaitFromItem(offHandItem);
-            if (bait == null) {
-                for (ItemStack invItem : player.getInventory().getContents()) {
-                    if (invItem == null) continue;
-                    bait = getBaitFromItem(invItem);
-                    if (bait != null) break;
-                }
-            }
+            bait = findBait(player);
         }
 
         double baitBonus = 0.0;
@@ -350,6 +342,18 @@ public class FishingManager {
         return null;
     }
 
+    /** Umpan pertama yang ditemukan: off hand dulu, lalu seluruh inventory. null jika tidak ada. */
+    private FishingBait findBait(Player player) {
+        FishingBait bait = getBaitFromItem(player.getInventory().getItemInOffHand());
+        if (bait != null) return bait;
+        for (ItemStack item : player.getInventory().getContents()) {
+            if (item == null) continue;
+            bait = getBaitFromItem(item);
+            if (bait != null) return bait;
+        }
+        return null;
+    }
+
     /**
      * Select a random fish based on player's location, time, weather, etc.
      * @param player The player fishing
@@ -374,15 +378,7 @@ public class FishingManager {
     public CustomFish selectRandomFish(Player player, FishingRod rod, FishingBait activeBait, double luckNerf) {
         // Resolve active bait if not explicitly passed
         if (activeBait == null) {
-            ItemStack offHandItem = player.getInventory().getItemInOffHand();
-            activeBait = getBaitFromItem(offHandItem);
-            if (activeBait == null) {
-                for (ItemStack invItem : player.getInventory().getContents()) {
-                    if (invItem == null) continue;
-                    activeBait = getBaitFromItem(invItem);
-                    if (activeBait != null) break;
-                }
-            }
+            activeBait = findBait(player);
         }
 
         // Check for event fish first (highest priority) - reduced chance under luck nerf
@@ -396,8 +392,7 @@ public class FishingManager {
         // Get location and environment information
         Location location = player.getLocation();
         World world = location.getWorld();
-        Biome biome = location.getBlock().getBiome();
-        
+
         // Calculate tier boost from rod and bait
         int totalTierBoost = 0;
         double qualityBoost = 1.0;
@@ -437,9 +432,7 @@ public class FishingManager {
         // Get player's special location if any
         SpecialLocation specialLocation = getPlayerSpecialLocation(player);
         
-        // Get current time of day and weather
         String timeOfDay = getTimeOfDay(world.getTime());
-        String weather = getWeatherCondition(world);
         
         // Calculate weight for each fish and add to available list if catchable
         for (CustomFish fish : allFish.values()) {
@@ -470,18 +463,6 @@ public class FishingManager {
 
         double maxPossibleWeight = rod != null ? rod.getMaxWeightCapacity() : 100.0;
 
-        // IMPORTANT: If no fish matches criteria, return at least a common fish
-        // This ensures vanilla rods always catch something
-        if (availableFish.isEmpty()) {
-            CustomFish defaultFish = configManager.getCustomFishes().get("small_carp");
-            if (defaultFish == null && !configManager.getCustomFishes().isEmpty()) {
-                defaultFish = configManager.getCustomFishes().values().iterator().next();
-            }
-            if (defaultFish != null) {
-                return defaultFish.createCaughtInstance(totalTierBoost, qualityBoost, weightBoost, maxPossibleWeight);
-            }
-        }
-        
         // Select a random fish using weighted probability
         if (!availableFish.isEmpty() && totalWeight > 0) {
             double randomValue = random.nextDouble() * totalWeight;
@@ -495,7 +476,7 @@ public class FishingManager {
             }
         }
         
-        // Fallback to return a basic fish
+        // Tidak ada ikan yang cocok: kembalikan ikan dasar agar pancingan vanilla tetap menangkap sesuatu
         CustomFish fallbackFish = configManager.getCustomFishes().get("small_carp");
         if (fallbackFish == null && !configManager.getCustomFishes().isEmpty()) {
             fallbackFish = configManager.getCustomFishes().values().iterator().next();
@@ -607,21 +588,6 @@ public class FishingManager {
             return "NIGHT";
         } else {
             return "SUNRISE";
-        }
-    }
-    
-    /**
-     * Get the current weather condition as a string (CLEAR, RAIN, THUNDER)
-     * @param world The world to check weather in
-     * @return A string representing the weather
-     */
-    private String getWeatherCondition(World world) {
-        if (world.isThundering()) {
-            return "THUNDER";
-        } else if (world.hasStorm()) {
-            return "RAIN";
-        } else {
-            return "CLEAR";
         }
     }
     

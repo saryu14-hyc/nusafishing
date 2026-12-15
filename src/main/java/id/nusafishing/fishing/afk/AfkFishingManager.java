@@ -321,23 +321,10 @@ public class AfkFishingManager implements Listener {
 
                         // Calculate lure level from rod and bait
                         int baseLureLevel = currentCustomRod != null ? currentCustomRod.getLureLevel() : 0;
-                        int extraLure = (bait != null) ? (int) Math.max(0, Math.min(5, Math.round(bait.getAttractionModifier() - 1.0))) : 0;
-                        int totalLure = baseLureLevel + extraLure;
+                        int extraLure = (bait != null) ? FishingListener.extraLure(bait) : 0;
 
                         // Base wait time with lure boost, then lengthened by speed nerf
-                        int baseMin = Math.max(20, 100 - (totalLure * 15));
-                        int baseMax = Math.max(baseMin + 20, 600 - (totalLure * 60));
-                        int nerfedMin = (int) Math.round(baseMin * (1.0 + speedNerf));
-                        int nerfedMax = (int) Math.round(baseMax * (1.0 + speedNerf));
-                        try {
-                            hook.setWaitTime(nerfedMin, nerfedMax);
-                        } catch (Throwable t) {
-                            try {
-                                hook.setMinWaitTime(nerfedMin);
-                                hook.setMaxWaitTime(nerfedMax);
-                                hook.setWaitTime((nerfedMin + nerfedMax) / 2);
-                            } catch (Throwable ignored) {}
-                        }
+                        FishingListener.setLureWait(hook, baseLureLevel + extraLure, speedNerf);
 
                         // Consume stamina on cast
                         plugin.getStaminaManager().consumeStamina(player, FishingListener.CAST_STAMINA_COST, currentCustomRod);

@@ -1,6 +1,5 @@
 package id.nusafishing.fishing;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -8,7 +7,6 @@ import java.util.UUID;
 
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
-import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.FishHook;
@@ -28,10 +26,7 @@ import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.metadata.FixedMetadataValue;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
-import org.bukkit.scheduler.BukkitRunnable;
 // text componennt
-import net.md_5.bungee.api.chat.TextComponent;
-import net.md_5.bungee.api.ChatMessageType;
 
 import id.nusafishing.NusaFishing;
 import id.nusafishing.fishing.data.PlayerSkillManager;
@@ -40,7 +35,6 @@ import id.nusafishing.fishing.minigame.StrikeMinigame;
 import id.nusafishing.fishing.model.CustomFish;
 import id.nusafishing.fishing.model.FishingRod;
 import id.nusafishing.fishing.model.FishingBait;
-import id.nusafishing.util.ItemBuilder;
 
 public class FishingListener implements Listener {
     private final NusaFishing plugin;
@@ -255,7 +249,6 @@ public class FishingListener implements Listener {
         if (isPlayerInMinigame(player)) {
             player.sendMessage("§c§lIkan lolos! §fKamu membuka inventory saat memancing.");
             strikeMinigame.endMinigameAbort(player);
-            removePlayerFishingHook(player);
         }
     }
     
@@ -299,33 +292,20 @@ public class FishingListener implements Listener {
             // Terapkan boost lure ke fishing hook
             FishHook hook = event.getHook();
             int baseLureLevel = customRod != null ? customRod.getLureLevel() : 0;
-            int extraLure = (int) Math.max(0, Math.min(5, Math.round(selectedBait.getAttractionModifier() - 1.0)));
+            int extraLure = extraLure(selectedBait);
             int totalLure = baseLureLevel + extraLure;
-            
+
             if (hook != null && totalLure > 0) {
-                int minWait = Math.max(20, 100 - (totalLure * 15));
-                int maxWait = Math.max(minWait + 20, 600 - (totalLure * 60));
-                if (plugin.getAfkFishingManager().isAfk(player)) {
-                    double speedNerf = plugin.getAfkFishingManager().getSpeedNerf();
-                    minWait = (int) Math.round(minWait * (1.0 + speedNerf));
-                    maxWait = (int) Math.round(maxWait * (1.0 + speedNerf));
-                }
-                try {
-                    hook.setWaitTime(minWait, maxWait);
-                } catch (Throwable t1) {
-                    try {
-                        hook.setMinWaitTime(minWait);
-                        hook.setMaxWaitTime(maxWait);
-                        hook.setWaitTime((minWait + maxWait) / 2);
-                    } catch (Throwable ignored) {
-                    }
-                }
+                boolean afk = plugin.getAfkFishingManager().isAfk(player);
+                setLureWait(hook, totalLure, afk ? plugin.getAfkFishingManager().getSpeedNerf() : 0.0);
             }
-            
-            // Beri tahu pemain umpan yang aktif dengan pesan yang SANGAT JELAS
+
+            // Beri tahu pemain umpan yang aktif
             String attractionText = String.format("§e+%.0f%%", (selectedBait.getAttractionModifier() - 1.0) * 100);
-            String lureBoost = extraLure > 0 ? " §7(+"+extraLure+" Lure)" : "";
-            
+            String lureBoost = extraLure > 0 ? " §7(+" + extraLure + " Lure)" : "";
+            id.nusafishing.compat.CompatibilityHelper.sendActionBar(player,
+                    "§aUmpan aktif: §f" + selectedBait.getName() + " " + attractionText + lureBoost);
+
             // Efek visual LEBIH DRAMATIS
             if (id.nusafishing.compat.CompatibilityHelper.BUBBLE != null) {
                 player.getWorld().spawnParticle(
@@ -460,22 +440,10 @@ public class FishingListener implements Listener {
     }
     
     /**
-     * Cancel all active fishing hooks for a player
-     * @param player The player whose hooks should be cancelled
-     */
-    private void cancelAllFishingHooks(Player player) {
-        // Get all hooks in the world and cancel those belonging to this player
-        player.getWorld().getEntitiesByClass(org.bukkit.entity.FishHook.class).stream()
-                .filter(hook -> hook.getShooter() instanceof Player)
-                .filter(hook -> ((Player)hook.getShooter()).getUniqueId().equals(player.getUniqueId()))
-                .forEach(org.bukkit.entity.Entity::remove);
-    }
-    
-    /**
      * Remove all fishing hooks from the player
      * @param player The player to remove hooks from
      */
-    private void removePlayerFishingHook(Player player) {
+    public static void removePlayerFishingHook(Player player) {
         if (player == null) return;
         try {
             org.bukkit.entity.FishHook hook = player.getFishHook();
@@ -540,16 +508,8 @@ public class FishingListener implements Listener {
         PersistentDataContainer container = meta.getPersistentDataContainer();
         NamespacedKey cleanDurabilityKey = NamespacedKey.fromString("nusafishing:durability");
         NamespacedKey legacyDurabilityKey = NamespacedKey.fromString("nusafishing:" + ROD_DURABILITY_KEY);
-        NamespacedKey cleanRodIdKey = NamespacedKey.fromString("nusafishing:rod_id");
-        NamespacedKey legacyRodIdKey = NamespacedKey.fromString("nusafishing:" + ROD_ID_KEY);
-        
-        String rodId = null;
-        if (cleanRodIdKey != null && container.has(cleanRodIdKey, PersistentDataType.STRING)) {
-            rodId = container.get(cleanRodIdKey, PersistentDataType.STRING);
-        } else if (container.has(legacyRodIdKey, PersistentDataType.STRING)) {
-            rodId = container.get(legacyRodIdKey, PersistentDataType.STRING);
-        }
 
+        String rodId = readRodId(meta);
         if (rodId == null) {
             return 0;
         }
@@ -623,16 +583,8 @@ public class FishingListener implements Listener {
         PersistentDataContainer container = meta.getPersistentDataContainer();
         NamespacedKey cleanDurabilityKey = NamespacedKey.fromString("nusafishing:durability");
         NamespacedKey legacyDurabilityKey = NamespacedKey.fromString("nusafishing:" + ROD_DURABILITY_KEY);
-        NamespacedKey cleanRodIdKey = NamespacedKey.fromString("nusafishing:rod_id");
-        NamespacedKey legacyRodIdKey = NamespacedKey.fromString("nusafishing:" + ROD_ID_KEY);
-        
-        String rodId = null;
-        if (cleanRodIdKey != null && container.has(cleanRodIdKey, PersistentDataType.STRING)) {
-            rodId = container.get(cleanRodIdKey, PersistentDataType.STRING);
-        } else if (container.has(legacyRodIdKey, PersistentDataType.STRING)) {
-            rodId = container.get(legacyRodIdKey, PersistentDataType.STRING);
-        }
 
+        String rodId = readRodId(meta);
         if (rodId == null) {
             return false;
         }
@@ -667,6 +619,41 @@ public class FishingListener implements Listener {
         return true;
     }
     
+    /** Baca rod id dari PDC: key baru dulu, lalu key legacy. null jika bukan pancingan NusaFishing. */
+    public static String readRodId(ItemMeta meta) {
+        PersistentDataContainer container = meta.getPersistentDataContainer();
+        for (String key : new String[] {"nusafishing:rod_id", "nusafishing:" + ROD_ID_KEY}) {
+            NamespacedKey k = NamespacedKey.fromString(key);
+            if (k != null && container.has(k, PersistentDataType.STRING)) {
+                return container.get(k, PersistentDataType.STRING);
+            }
+        }
+        return null;
+    }
+
+    /** Level lure tambahan dari umpan, dibatasi 0..5. */
+    public static int extraLure(FishingBait bait) {
+        return (int) Math.max(0, Math.min(5, Math.round(bait.getAttractionModifier() - 1.0)));
+    }
+
+    /** Atur waktu tunggu gigitan dari total lure; speedNerf (AFK) memperlama, 0 = tanpa nerf. */
+    public static void setLureWait(FishHook hook, int totalLure, double speedNerf) {
+        int baseMin = Math.max(20, 100 - (totalLure * 15));
+        int baseMax = Math.max(baseMin + 20, 600 - (totalLure * 60));
+        int minWait = (int) Math.round(baseMin * (1.0 + speedNerf));
+        int maxWait = (int) Math.round(baseMax * (1.0 + speedNerf));
+        try {
+            hook.setWaitTime(minWait, maxWait);
+        } catch (Throwable t1) {
+            try {
+                hook.setMinWaitTime(minWait);
+                hook.setMaxWaitTime(maxWait);
+                hook.setWaitTime((minWait + maxWait) / 2);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     public FishingRod getCustomFishingRod(ItemStack item) {
         if (item == null) {
             return null;
@@ -678,24 +665,14 @@ public class FishingListener implements Listener {
         }
         
         // 1. Check persistent data container for rod ID
-        PersistentDataContainer container = meta.getPersistentDataContainer();
-        NamespacedKey rodIdKey = NamespacedKey.fromString("nusafishing:rod_id");
-        if (container.has(rodIdKey, PersistentDataType.STRING)) {
-            String rodId = container.get(rodIdKey, PersistentDataType.STRING);
+        String rodId = readRodId(meta);
+        if (rodId != null) {
             FishingRod rod = fishingManager.getRodById(rodId);
             if (rod != null) {
                 return rod;
             }
         }
-        NamespacedKey legacyRodIdKey = NamespacedKey.fromString("nusafishing:nusafishing.rod_id");
-        if (container.has(legacyRodIdKey, PersistentDataType.STRING)) {
-            String rodId = container.get(legacyRodIdKey, PersistentDataType.STRING);
-            FishingRod rod = fishingManager.getRodById(rodId);
-            if (rod != null) {
-                return rod;
-            }
-        }
-        
+
         // 2. Check for custom model data fallback
         if (meta.hasCustomModelData()) {
             int modelData = meta.getCustomModelData();
@@ -713,73 +690,5 @@ public class FishingListener implements Listener {
 
     public StrikeMinigame getStrikeMinigame() {
         return strikeMinigame;
-    }
-    
-    /**
-     * Display visual and sound effects when a player is using bait
-     * @param player The player
-     * @param bait The bait being used
-     */
-    private void showBaitEffect(Player player, FishingBait bait) {
-        // Schedule a repeating visual effect
-        new BukkitRunnable() {
-            int count = 0;
-            ItemStack lastBaitItem = null;
-            
-            @Override
-            public void run() {
-                // Check if player still has bait in off hand
-                ItemStack offHandItem = player.getInventory().getItemInOffHand();
-                if (offHandItem == null || offHandItem.getType() != bait.getMaterial() || 
-                    count >= 5) {
-                    this.cancel();
-                    return;
-                }
-                
-                // Only update if the bait has changed
-                if (!offHandItem.equals(lastBaitItem)) {
-                    // Update reference
-                    lastBaitItem = offHandItem.clone();
-                    
-                    // Show particles
-                    if (id.nusafishing.compat.CompatibilityHelper.BUBBLE != null) {
-                        player.getWorld().spawnParticle(
-                            id.nusafishing.compat.CompatibilityHelper.BUBBLE, 
-                            player.getLocation().add(0, 0.5, 0), 
-                            5, 0.2, 0.2, 0.2, 0
-                        );
-                    }
-                    
-                    // Send action bar message
-                    String tierBoostText = bait.getTierBoost() > 0 ? 
-                        " §7(+" + bait.getTierBoost() + " Tier)" : "";
-                    player.spigot().sendMessage(
-                        ChatMessageType.ACTION_BAR, 
-                        TextComponent.fromLegacyText("§aUmpan aktif: §f" + bait.getName() + 
-                                                  " §7- §f+" + 
-                                                  (int)((bait.getAttractionModifier() - 1.0) * 100) + 
-                                                  "% §7daya tarik" + tierBoostText)
-                    );
-                }
-                count++;
-            }
-        }.runTaskTimer(plugin, 20L, 20L);
-    }
-    
-    // Tambahkan method baru untuk memformat nama-nama ikan
-    private String formatFishNamesForBait(List<String> fishIds) {
-        if (fishIds == null || fishIds.isEmpty()) {
-            return "semua ikan";
-        }
-        
-        List<String> names = new ArrayList<>();
-        for (String fishId : fishIds) {
-            CustomFish fish = plugin.getConfigManager().getCustomFishes().get(fishId);
-            if (fish != null) {
-                names.add(fish.getName());
-            }
-        }
-        
-        return String.join(", ", names);
     }
 }
