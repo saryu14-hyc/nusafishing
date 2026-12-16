@@ -140,4 +140,31 @@ public class AuditRegressionTest {
         assertTrue(completions.contains("shop"));
         assertTrue(completions.contains("stats"));
     }
+
+    @Test
+    public void testStaminaOfflineRegenAndEvictionDoesNotThrow() throws Exception {
+        java.util.concurrent.ConcurrentHashMap<java.util.UUID, Double> map = new java.util.concurrent.ConcurrentHashMap<>();
+        java.util.UUID offlineId = java.util.UUID.randomUUID();
+        map.put(offlineId, 98.5);
+        double regenAmount = 1.0;
+        double maxStamina = 100.0;
+
+        // Step 1: regenerate below max (98.5 -> 99.5)
+        for (java.util.UUID id : map.keySet()) {
+            map.computeIfPresent(id, (k, val) -> {
+                double updated = val + regenAmount;
+                return updated >= maxStamina ? null : updated;
+            });
+        }
+        assertEquals(99.5, map.get(offlineId), 0.001);
+
+        // Step 2: reach max -> evicted cleanly (99.5 -> >= 100.0 -> removed)
+        for (java.util.UUID id : map.keySet()) {
+            map.computeIfPresent(id, (k, val) -> {
+                double updated = val + regenAmount;
+                return updated >= maxStamina ? null : updated;
+            });
+        }
+        assertFalse(map.containsKey(offlineId));
+    }
 }

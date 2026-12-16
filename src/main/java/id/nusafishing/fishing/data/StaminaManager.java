@@ -144,16 +144,14 @@ public class StaminaManager {
                         }
                     }
                 }
-                // Gradually regenerate and evict offline players to prevent unbounded map growth
-                playerStamina.entrySet().removeIf(entry -> {
-                    if (Bukkit.getPlayer(entry.getKey()) != null) return false;
-                    double updated = entry.getValue() + regenAmount;
-                    if (updated >= maxStamina) {
-                        return true;
-                    }
-                    entry.setValue(updated);
-                    return false;
-                });
+                // Gradually regenerate and evict offline players atomically without entry.setValue()
+                for (UUID offlineId : playerStamina.keySet()) {
+                    if (Bukkit.getPlayer(offlineId) != null) continue;
+                    playerStamina.computeIfPresent(offlineId, (id, val) -> {
+                        double updated = val + regenAmount;
+                        return updated >= maxStamina ? null : updated;
+                    });
+                }
             }
         }.runTaskTimer(plugin, regenDelay, regenDelay);
     }
